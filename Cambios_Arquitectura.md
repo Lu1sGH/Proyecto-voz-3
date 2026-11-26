@@ -14,6 +14,8 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
 | **CA-04** | 2026-11-25 — Módulo 1 | Sección 0 y Módulo 1 (Adquisición) | Sección dedicada de instalación de bibliotecas, descarga directa de datasets reales (`GTSinger`, `OpenSLR Español`, `VCTK`) y modo dual `archivo_mezclado` / `gtsinger_acappella`. | Implementado |
 | **CA-05** | 2026-11-25 — Módulo 2 | Módulo 2 (Perfilado Acústico y Tesitura) | Estimación dual de $F_0$ (`pYIN` con `fmax=500 Hz` en habla y `fmax=1100 Hz` en canto), formantes LPC guiados por tramas sonoras y exportación de perfil `modulo2_perfilado.json` + `caracteristicas_mod2.npz`. | Implementado |
 | **CA-06** | 2026-11-25 — Módulo 3 | Módulo 3 (Conversión Vocal RVC v2 y Mezcla Maestra) | Integración de RVC v2 vía `Applio` (`ContentVec` + `RMVPE + Δs` + `FAISS` + `VITS/NSF-HiFiGAN`) sin `fairseq`, entrenamiento opcional de *voicebanks*, mezcla maestra con balance RMS/LUFS + reverb ligera y exportación pre-mezcla a `16 kHz` para Módulo 4. | Implementado |
+| **CA-07** | 2026-11-25 — Config / Mód. 1–3 | Sección 0, 2.5 y Módulo 3 | Selección explícita `CONFIG["modo_prueba"]` (`"dataset"` vs. `"personalizado"` con rutas de voz y canción), entrenamiento RVC v2 restringido estrictamente al conjunto GTSinger y estandarización explícita de tasa de muestreo `fs_rvc` entre `vocals_converted.wav`, `instrumental` y `cancion_resultante.wav`. | Implementado (reemplazado en Mód. 3 por CA-08) |
+| **CA-08** | 2026-11-26 — Módulo 3 | Sección 0, Módulos 1 y 3 | Sustitución de RVC v2 (entrenamiento por locutor) por el motor **zero-shot Seed-VC** (`Whisper` + `RMVPE + Δs` + `CAMPPlus` + `DiT-CFM` + `BigVGAN 44.1 kHz`), eliminación de la sección 2.5, extracción de ventana de referencia tímbrica óptima (`<= 15 s`), cuantización opcional a octava con instrumental y unificación a `fs_salida = 48 kHz`. | Implementado |
 
 ---
 
@@ -93,8 +95,36 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
 * **Arquitectura original (`Arquitectura PV3.svg`):** Conecta `Voz Fuente` y `Ajuste F0` a `ContentVec`, `RMVPE + Δs` e `Índice FAISS + Voicebank` para síntesis `VITS + NSF-HiFiGAN`, seguida de `Mezcla Maestra` con `Instrumental` para generar `Canción Resultante`.
 * **Cambio aplicado:**
   1. Se integra el motor **RVC v2** mediante `IAHispano/Applio` (`core.py`), preservando exactamente los bloques arquitectónicos (`ContentVec` + `RMVPE` con `--pitch Δs` + `FAISS .index` + `VITS`/`NSF-HiFiGAN`) y evitando la dependencia obsoleta `fairseq` incompatible con Python 3.11+ y PyTorch 2.6+.
-  2. Se añade soporte integrado para localizar *voicebanks* existentes (`.pth` + `.index` en `modelos/voicebanks/<locutor>/`) o entrenarlos opcionalmente (`CONFIG["entrenar_voicebank_rvc"] = True`) a partir de los clips de habla limpia de GTSinger o grabaciones propias (`preprocess → extract → train → index`).
+  2. Se separa el entrenamiento de *voicebanks* en una sección independiente (**2.5 Entrenamiento del Voicebank RVC v2**, entre los Módulos 2 y 3) que se ejecuta automáticamente solo cuando no existe el archivo de pesos `.pth` del locutor objetivo en `modelos/voicebanks/<locutor>/` (`preprocess → extract → train → index`), dejando al Módulo 3 enfocado únicamente en inferencia y mezcla.
   3. En la **Mezcla Maestra** (`mezclar_pista_maestra()`), se alinea la duración de `vocals_converted.wav` exactamente a `instrumental_48k.wav`, se balancea la ganancia por RMS activo respecto a `vocals_source` (reportando además sonoridad estimada en LUFS mediante ponderación K BS.1770), se aplica reverberación de sala ligera opcional (`aplicar_reverb_ligera()`) y limitación de techo a `-1.0 dBFS`.
   4. Se exportan copias mono a `16 kHz` tanto de la voz convertida pre-mezcla (`vocals_converted_16k.wav`) como de la canción mezclada (`cancion_resultante_16k.wav`), junto con `salidas/modulo3/modulo3_manifiesto.json`.
 * **Justificación técnica:** Garantizar compatibilidad real en Python 3.11 + CUDA, respetar la ruta intacta del instrumental hacia la Mezcla Maestra y entregar directamente la señal `vocals_converted_16k.wav` libre de acompañamiento musical para la CNN Siamesa del Módulo 4 (alineado con **CA-01**).
 * **Impacto en flujo / entradas-salidas:** El Módulo 4 consume directamente `salidas/modulo3/modulo3_manifiesto.json`, comparando `hablante_16k_vad.wav` contra `vocals_converted_16k.wav` (y opcionalmente `cancion_resultante_16k.wav`).
+
+---
+
+### CA-07 — Modo de prueba explícito (`dataset` vs. `personalizado`), entrenamiento exclusivo sobre GTSinger y unificación estricta de tasa de muestreo
+* **Fecha / Etapa:** 2026-11-25 (Ajuste de flujo en `Proyecto.ipynb`)
+* **Módulo afectado:** Sección 0, Módulo 1, Sección 2.5 y Módulo 3
+* **Arquitectura original (`Arquitectura PV3.svg`):** No distingue entre el conjunto de entrenamiento del *voicebank* y las pistas de prueba del usuario.
+* **Cambio aplicado:**
+  1. Se añade `CONFIG["modo_prueba"]` (`"dataset"` o `"personalizado"`) junto con `CONFIG["ruta_voz_personalizada"]` y `CONFIG["ruta_cancion_personalizada"]` al inicio del notebook.
+  2. La sección **2.5 (Entrenamiento del Voicebank RVC v2)** entrena obligatoriamente sobre los clips limpios de habla del conjunto **GTSinger** (`inventario_gtsinger.csv`) y solo se ejecuta cuando no existe el `.pth` en disco.
+  3. Al finalizar RVC v2, `vocals_converted.wav` se remuestrea a `fs_rvc` si difiere, y `mezclar_pista_maestra()` remuestrea tanto la voz convertida como el instrumental a `fs_objetivo = fs_rvc` con igual número de muestras antes de sumarlos, registrando `fs_voz_original`, `fs_instrumental_original` y `fs_salida`.
+* **Justificación técnica:** Desacopla el entrenamiento reproducible del *voicebank* respecto a las canciones o grabaciones usadas para pruebas, y garantiza ausencia total de desfase de velocidad/tono entre voz convertida e instrumental en la mezcla final.
+* **Impacto en flujo / entradas-salidas:** El usuario alterna entre pruebas sobre GTSinger y pruebas sobre canciones/voces propias modificando únicamente las tres primeras claves de `CONFIG`, sin reentrenar ni alterar el *voicebank*.
+
+---
+
+### CA-08 — Sustitución de RVC v2 por motor zero-shot Seed-VC (CD-SVC sin entrenamiento por locutor)
+* **Fecha / Etapa:** 2026-11-26 (Actualización del Módulo 3 en `Proyecto.ipynb`)
+* **Módulo afectado:** Sección 0, Módulo 1 (nomenclatura `fs_salida`) y Módulo 3 (Conversión Vocal y Mezcla Maestra)
+* **Arquitectura original (`Arquitectura PV3.svg`):** Emplea `RVC v2` con *voicebank* `.pth` e índice `FAISS` entrenados por locutor (`ContentVec` + `RMVPE + Δs` + `VITS/NSF-HiFiGAN`), lo que impide clonar voces nuevas en tiempo de inferencia sin reentrenamiento previo.
+* **Cambio aplicado:**
+  1. Se reemplaza el motor de conversión vocal del Módulo 3 por **Seed-VC** (`Plachtaa/seed-vc`, contemplado en `Project_context.md`, sección 6 #4) en modo canto condicionado por melodía (`--f0-condition True`: `Whisper-small` + `RMVPE` + `CAMPPlus` + `DiT Conditional Flow Matching` + `BigVGAN v2 44.1 kHz`), ejecutado en subproceso aislado con `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` y parches idempotentes de compatibilidad para `huggingface_hub >= 2.0`.
+  2. Se elimina la sección **2.5 (Entrenamiento del Voicebank RVC v2)** al ya no requerirse pesos `.pth` ni índices `FAISS` por locutor.
+  3. Se añade `preparar_referencia_zero_shot()`, que selecciona automáticamente la ventana continua más energética de hasta `15 s` (`CONFIG["max_referencia_svc_s"]`) de `hablante_48k_vad.wav` para alimentar el acondicionamiento tímbrico de `CAMPPlus` y `DiT`, tanto en modo `"dataset"` (GTSinger) como en modo `"personalizado"` (voz y canción propias).
+  4. Se incorpora `resolver_pitch_shift_efectivo()` (`CONFIG["cuantizar_octava_con_instrumental"] = True`) para cuantizar $\Delta s$ al múltiplo de `12` semitonos más cercano (`-12`, `0` o `+12`) cuando existe pista instrumental, manteniendo el $\Delta s$ continuo del Módulo 2 en modo *a cappella*.
+  5. La salida nativa a `44.1 kHz` de `BigVGAN` se remuestrea con filtro polifásico antialiasing a `fs_salida = 48000 Hz` antes de la Mezcla Maestra y se exporta copia mono a `16 kHz` (`vocals_converted_16k.wav`) para el Módulo 4.
+* **Justificación técnica:** En pruebas con voces personalizadas (`audiosPruebas/Voz.wav`), un motor dependiente de *voicebank* (RVC v2) reproducía el timbre del locutor de GTSinger entrenado en lugar del hablante de prueba. Seed-VC realiza conversión **zero-shot** directamente desde cualquier muestra limpia de habla, preservando el contorno melódico `RMVPE + Δs` y eliminando disonancias armónicas frente al instrumental mediante cuantización a octava.
+* **Impacto en flujo / entradas-salidas:** El Módulo 3 recibe ahora `hablante_48k_vad.wav` (Módulo 1), `vocals_source_48k.wav` / `instrumental_48k.wav` (Módulo 1) y $\Delta s$ (Módulo 2). Exporta `referencia_timbre_zero_shot.wav`, `vocals_converted.wav` (`48 kHz`), `vocals_converted_16k.wav` (`16 kHz` pre-mezcla para la CNN Siamesa del Módulo 4), `cancion_resultante.wav` (`48 kHz`), `cancion_resultante_16k.wav` (`16 kHz`) y `salidas/modulo3/modulo3_manifiesto.json`.
