@@ -13,6 +13,7 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
 | **CA-03** | 2026-11-25 — Módulo 1 | Módulo 1 (Preprocesamiento y VAD) | Estandarización de entrada con FFmpeg, auditoría de calidad/clipping, respaldos automáticos de separación y VAD, y contrato JSON entre módulos. | Implementado |
 | **CA-04** | 2026-11-25 — Módulo 1 | Sección 0 y Módulo 1 (Adquisición) | Sección dedicada de instalación de bibliotecas, descarga directa de datasets reales (`GTSinger`, `OpenSLR Español`, `VCTK`) y modo dual `archivo_mezclado` / `gtsinger_acappella`. | Implementado |
 | **CA-05** | 2026-11-25 — Módulo 2 | Módulo 2 (Perfilado Acústico y Tesitura) | Estimación dual de $F_0$ (`pYIN` con `fmax=500 Hz` en habla y `fmax=1100 Hz` en canto), formantes LPC guiados por tramas sonoras y exportación de perfil `modulo2_perfilado.json` + `caracteristicas_mod2.npz`. | Implementado |
+| **CA-06** | 2026-11-25 — Módulo 3 | Módulo 3 (Conversión Vocal RVC v2 y Mezcla Maestra) | Integración de RVC v2 vía `Applio` (`ContentVec` + `RMVPE + Δs` + `FAISS` + `VITS/NSF-HiFiGAN`) sin `fairseq`, entrenamiento opcional de *voicebanks*, mezcla maestra con balance RMS/LUFS + reverb ligera y exportación pre-mezcla a `16 kHz` para Módulo 4. | Implementado |
 
 ---
 
@@ -83,3 +84,17 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
   4. Se exportan `salidas/modulo2/modulo2_perfilado.json` (con $\Delta s$, tesitura y formantes) y `salidas/modulo2/caracteristicas_mod2.npz` (matrices MFCC, Log-Mel y contornos $F_0$).
 * **Justificación técnica:** El canto de voces agudas (como `ES-Soprano-1` en GTSinger) supera con frecuencia los `500 Hz`, por lo que limitar `pYIN` a rangos de habla provocaría errores de octava y un $\Delta s$ incorrecto; asimismo, filtrar LPC por tramas sonoras evita que consonantes sordas o respiraciones distorsionen la estimación de $F_1$–$F_4$.
 * **Impacto en flujo / entradas-salidas:** El Módulo 3 puede cargar directamente `delta_semitonos` desde `salidas/modulo2/modulo2_perfilado.json` para inyectarlo en `RMVPE + Δs`, manteniendo independencia entre ejecuciones del notebook.
+
+---
+
+### CA-06 — Motor RVC v2 compatible con Python 3.11+ (`Applio`), Mezcla Maestra con balance RMS/LUFS y salidas pre-mezcla para Módulo 4
+* **Fecha / Etapa:** 2026-11-25 (Implementación del Módulo 3 en `Proyecto.ipynb`)
+* **Módulo afectado:** Módulo 3 (Conversión Vocal RVC v2 y Mezcla Maestra)
+* **Arquitectura original (`Arquitectura PV3.svg`):** Conecta `Voz Fuente` y `Ajuste F0` a `ContentVec`, `RMVPE + Δs` e `Índice FAISS + Voicebank` para síntesis `VITS + NSF-HiFiGAN`, seguida de `Mezcla Maestra` con `Instrumental` para generar `Canción Resultante`.
+* **Cambio aplicado:**
+  1. Se integra el motor **RVC v2** mediante `IAHispano/Applio` (`core.py`), preservando exactamente los bloques arquitectónicos (`ContentVec` + `RMVPE` con `--pitch Δs` + `FAISS .index` + `VITS`/`NSF-HiFiGAN`) y evitando la dependencia obsoleta `fairseq` incompatible con Python 3.11+ y PyTorch 2.6+.
+  2. Se añade soporte integrado para localizar *voicebanks* existentes (`.pth` + `.index` en `modelos/voicebanks/<locutor>/`) o entrenarlos opcionalmente (`CONFIG["entrenar_voicebank_rvc"] = True`) a partir de los clips de habla limpia de GTSinger o grabaciones propias (`preprocess → extract → train → index`).
+  3. En la **Mezcla Maestra** (`mezclar_pista_maestra()`), se alinea la duración de `vocals_converted.wav` exactamente a `instrumental_48k.wav`, se balancea la ganancia por RMS activo respecto a `vocals_source` (reportando además sonoridad estimada en LUFS mediante ponderación K BS.1770), se aplica reverberación de sala ligera opcional (`aplicar_reverb_ligera()`) y limitación de techo a `-1.0 dBFS`.
+  4. Se exportan copias mono a `16 kHz` tanto de la voz convertida pre-mezcla (`vocals_converted_16k.wav`) como de la canción mezclada (`cancion_resultante_16k.wav`), junto con `salidas/modulo3/modulo3_manifiesto.json`.
+* **Justificación técnica:** Garantizar compatibilidad real en Python 3.11 + CUDA, respetar la ruta intacta del instrumental hacia la Mezcla Maestra y entregar directamente la señal `vocals_converted_16k.wav` libre de acompañamiento musical para la CNN Siamesa del Módulo 4 (alineado con **CA-01**).
+* **Impacto en flujo / entradas-salidas:** El Módulo 4 consume directamente `salidas/modulo3/modulo3_manifiesto.json`, comparando `hablante_16k_vad.wav` contra `vocals_converted_16k.wav` (y opcionalmente `cancion_resultante_16k.wav`).
