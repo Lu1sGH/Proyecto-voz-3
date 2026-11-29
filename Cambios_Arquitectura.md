@@ -20,6 +20,8 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
 | **CA-10** | 2026-11-26 — Simplificación Mód. 1–3 | Sección 0, Módulo 1 y Módulo 3 | Eliminación de configuraciones especiales de `GTSinger` y ramas *a cappella*: todos los audios (dataset o personalizados) siguen el mismo flujo uniforme de separación (`cantante` + `instrumental`), acondicionamiento dual y Mezcla Maestra, unificando además la nomenclatura a `hablante`, `cantante`, `hablanteCantando` y `cancionHablanteCantando`. | Implementado |
 | **CA-11** | 2026-11-26 — Simplificación WAV | Sección 0 y Módulo 1 | Restricción estricta de entradas a formato `.wav` (`validar_archivo_wav()`), eliminando la etapa de transcodificación con FFmpeg (`asegurar_formato_wav()`, `localizar_ffmpeg()`) y las dependencias `pydub` / `imageio-ffmpeg`. | Implementado |
 | **CA-12** | 2026-11-28 — Separación de `CNN.ipynb` | Módulo 4 (`CNN.ipynb` y `Proyecto.ipynb`) | Desacoplamiento del entrenamiento, validación y prueba de la CNN Siamesa (`OpenSLR` `SLR61/71/72/74/67`) hacia un notebook dedicado (`CNN.ipynb`), dejando en `Proyecto.ipynb` únicamente la carga de `speaker_cnn.pt` y la verificación final de identidad vocal. | Implementado |
+| **CA-13** | 2026-11-29 — Benchmark SECS de 3 modelos | Módulo 4 (`GMM.ipynb` y `Proyecto.ipynb`) | Incorporación de `GMM.ipynb` (GMM-UBM con supervectores adaptados por MAP sobre MFCC basado en `Cartistas_Practica_2,1.ipynb`) y ampliación del Módulo 4 de `Proyecto.ipynb` a una comparativa SECS entre 3 modelos: **GMM-UBM**, **CNN Siamesa afinada** (`speaker_cnn_finetuned.pt`) y **WavLM-base-plus-sv** (extractor SECS de `eval.py` de Seed-VC). | Implementado |
+| **CA-14** | 2026-11-29 — Modo de prueba `"sinteticos"` (lote de 10 audios GTSinger) | Sección 0 y Módulos 1–4 (`Proyecto.ipynb`) | Adición de la opción `CONFIG["modo_prueba"] = "sinteticos"` (con alias `"sintenticos"` y `CONFIG["n_audios_sinteticos"] = 10`) para ejecutar y evaluar en lote 10 conversiones reales de GTSinger (`5` por cada sentido `ES-Bass-1 ↔ ES-Soprano-1`) a través de los Módulos 1–4 con tabla por caso, promedios ± desv. estándar y distribución de $\Delta\text{SECS}$ para los 3 modelos. | Implementado |
 
 ---
 
@@ -185,3 +187,29 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
   3. El Módulo 4 de `Proyecto.ipynb` queda reducido exclusivamente a inferencia: carga `speaker_cnn.pt`, calcula similitud coseno entre `hablante_16k_vad.wav` y `hablanteCantando_16k.wav` (más controles contra `cantante_16k.wav` y `cancionHablanteCantando_16k.wav`), grafica la comparación frente a $\tau$ y exporta `salidas/modulo4/modulo4_evaluacion.json`.
 * **Justificación técnica:** Mantiene `Proyecto.ipynb` ligero y enfocado en el flujo CD-SVC de punta a punta, permitiendo iterar o reentrenar el verificador en `CNN.ipynb` sin recargar el notebook principal ni descargar OpenSLR durante pruebas rápidas de conversión.
 * **Impacto en flujo / entradas-salidas:** `CNN.ipynb` produce `modelos/cnn_siamesa/speaker_cnn.pt`; `Proyecto.ipynb` consume dicho checkpoint en su Módulo 4 para verificar los audios generados por el Módulo 3.
+
+---
+
+### CA-13 — Benchmark SECS de 3 modelos en el Módulo 4 (GMM-UBM, CNN Siamesa y WavLM Seed-VC)
+* **Fecha / Etapa:** 2026-11-29 (Creación de `GMM.ipynb` y actualización del Módulo 4 en `Proyecto.ipynb`)
+* **Módulo afectado:** Sección 0 y Módulo 4 (`GMM.ipynb` y `Proyecto.ipynb`)
+* **Arquitectura / implementación previa:** El Módulo 4 evaluaba únicamente `CNNSiamesaVoz` cargando `speaker_cnn.pt`.
+* **Cambio aplicado:**
+  1. Se crea `GMM.ipynb` adaptando el extractor MFCC y `GaussianMixture(covariance_type="diag")` de `CodigosExtra/Cartistas_Practica_2,1.ipynb` al paradigma **GMM-UBM con supervectores adaptados por MAP** para verificación *open-set* con métrica **SECS** (similitud coseno en $[-1, 1]$). El notebook ejecuta búsqueda sistemática de hiperparámetros (`n_components`, `factor_relevancia`, `usar_deltas`, `aplicar_cmvn`) sobre la misma partición *speaker-disjoint* de OpenSLR Español (`semilla = 42`), evalúa en OpenSLR Test y GTSinger Spanish, y guarda `modelos/gmm_ubm/speaker_gmm_ubm.joblib` y `salidas/modulo4/metricas_gmm_ubm.json`.
+  2. Se actualiza el Módulo 4 de `Proyecto.ipynb` para comparar de forma unificada mediante **SECS** y **ganancia $\Delta\text{SECS}$ (`HablanteCantando - Cantante`)** los 3 modelos: **GMM-UBM** (`speaker_gmm_ubm.joblib`), **CNN Siamesa afinada** (`speaker_cnn_finetuned.pt`) y **WavLM-base-plus-sv** (`microsoft/wavlm-base-plus-sv`, extractor SECS oficial de `modelos/seed_vc/eval.py`).
+* **Justificación técnica:** Contrasta directamente el enfoque clásico paramétrico (GMM-UBM de las prácticas del curso), la red convolucional propia afinada y el evaluador neuronal de referencia usado por Seed-VC sobre los mismos pares de audio.
+* **Impacto en flujo / entradas-salidas:** El Módulo 4 genera una tabla comparativa, gráficas agrupadas de SECS y ganancia $\Delta\text{SECS}$, y exporta el resumen unificado en `salidas/modulo4/modulo4_evaluacion.json`.
+
+---
+
+### CA-14 — Modo de prueba `"sinteticos"` en lote sobre 10 audios de GTSinger
+* **Fecha / Etapa:** 2026-11-29 (Actualización de `Proyecto.ipynb`)
+* **Módulo afectado:** Sección 0 y Módulos 1–4 (`Proyecto.ipynb`)
+* **Arquitectura / implementación previa:** `CONFIG["modo_prueba"]` solo admitía `"dataset"` (1 par aleatorio de GTSinger) y `"personalizado"` (1 par de archivos WAV propios).
+* **Cambio aplicado:**
+  1. Se incorpora `CONFIG["modo_prueba"] = "sinteticos"` (aceptando también `"sintenticos"`), junto con `CONFIG["n_audios_sinteticos"] = 10` y `CONFIG["reconvertir_sinteticos"] = False`.
+  2. Se añade `seleccionar_lote_sinteticos_gtsinger()` para construir de forma reproducible 10 pares balanceados (`5` `ES-Bass-1 ← ES-Soprano-1` y `5` `ES-Soprano-1 ← ES-Bass-1`) con clips de canto distintos.
+  3. Los Módulos 1, 2 y 3 procesan, perfilan y sintetizan en lote los 10 casos (`salidas/modulo1/sinteticos/caso_01..10`, `salidas/modulo3/sinteticos/caso_01..10`) con reutilización opcional de caché, manteniendo las gráficas y reproductores del primer caso como vista previa.
+  4. El Módulo 4 evalúa los 10 audios sintetizados con **GMM-UBM**, **CNN Siamesa (FT)** y **WavLM-SV**, presentando tabla caso por caso, tabla agregada (`media ± std`, proporción que supera control y veredictos a $\tau$) y gráficas de barras con desviación estándar + *boxplots* de $\Delta\text{SECS}$.
+* **Justificación técnica:** Permite evaluar la consistencia estadística del sistema CD-SVC y de los 3 modelos SECS sobre 10 conversiones reales de GTSinger en lugar de depender de una sola muestra aislada.
+* **Impacto en flujo / entradas-salidas:** Los manifiestos JSON de los Módulos 1–3 incluyen la lista `"casos"` en modo `"sinteticos"`, y `salidas/modulo4/modulo4_evaluacion.json` registra tanto las 10 evaluaciones individuales como el resumen estadístico por modelo.
