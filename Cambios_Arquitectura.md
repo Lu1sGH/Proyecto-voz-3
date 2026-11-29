@@ -8,7 +8,7 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
 
 | ID | Fecha / Etapa | Módulo afectado | Cambio aplicado | Estado |
 | :--- | :--- | :--- | :--- | :--- |
-| **CA-01** | 2026-11-25 — Diseño base | Módulo 4 (Evaluación) | Sustitución de GMM por CNN Siamesa propia en PyTorch y evaluación sobre voz convertida pre-mezcla. | Definido (pendiente de implementación) |
+| **CA-01** | 2026-11-25 — Diseño base / 2026-11-28 — Módulo 4 | Módulo 4 (Evaluación) | Sustitución de GMM por CNN Siamesa 2D propia en PyTorch (`CNNSiamesaVoz`) entrenada exclusivamente con **OpenSLR Español** (`SLR61`, `SLR71`, `SLR72`, `SLR74`, `SLR67`) y evaluación sobre `hablanteCantando_16k.wav` pre-mezcla. | Implementado |
 | **CA-02** | 2026-11-25 — Módulo 1 | Módulo 1 (Adquisición y Separación) | Acondicionamiento multi-tasa sincronizado (sin recorte temporal) para `vocals_source` e `instrumental`. | Implementado |
 | **CA-03** | 2026-11-25 — Módulo 1 | Módulo 1 (Preprocesamiento y VAD) | Estandarización de entrada con FFmpeg, auditoría de calidad/clipping, respaldos automáticos de separación y VAD, y contrato JSON entre módulos. | Implementado |
 | **CA-04** | 2026-11-25 — Módulo 1 | Sección 0 y Módulo 1 (Adquisición) | Sección dedicada de instalación de bibliotecas, descarga directa de datasets reales (`GTSinger`, `OpenSLR Español`, `VCTK`) y modo dual `archivo_mezclado` / `gtsinger_acappella`. | Implementado |
@@ -16,18 +16,22 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
 | **CA-06** | 2026-11-25 — Módulo 3 | Módulo 3 (Conversión Vocal RVC v2 y Mezcla Maestra) | Integración de RVC v2 vía `Applio` (`ContentVec` + `RMVPE + Δs` + `FAISS` + `VITS/NSF-HiFiGAN`) sin `fairseq`, entrenamiento opcional de *voicebanks*, mezcla maestra con balance RMS/LUFS + reverb ligera y exportación pre-mezcla a `16 kHz` para Módulo 4. | Implementado |
 | **CA-07** | 2026-11-25 — Config / Mód. 1–3 | Sección 0, 2.5 y Módulo 3 | Selección explícita `CONFIG["modo_prueba"]` (`"dataset"` vs. `"personalizado"` con rutas de voz y canción), entrenamiento RVC v2 restringido estrictamente al conjunto GTSinger y estandarización explícita de tasa de muestreo `fs_rvc` entre `vocals_converted.wav`, `instrumental` y `cancion_resultante.wav`. | Implementado (reemplazado en Mód. 3 por CA-08) |
 | **CA-08** | 2026-11-26 — Módulo 3 | Sección 0, Módulos 1 y 3 | Sustitución de RVC v2 (entrenamiento por locutor) por el motor **zero-shot Seed-VC** (`Whisper` + `RMVPE + Δs` + `CAMPPlus` + `DiT-CFM` + `BigVGAN 44.1 kHz`), eliminación de la sección 2.5, extracción de ventana de referencia tímbrica óptima (`<= 15 s`), cuantización opcional a octava con instrumental y unificación a `fs_salida = 48 kHz`. | Implementado |
+| **CA-09** | 2026-11-26 — Config / Mód. 1–3 | Sección 0, Módulos 1–3 y `Project_context.md` | Eliminación total de `VCTK` en favor de **OpenSLR Español** (`SLR61`, `SLR71`, `SLR72`, `SLR74`, `SLR67`), selección aleatoria reproducible del par `(hablante_objetivo, cantante_fuente)` en `modo_prueba = "dataset"` sin asignarlos manualmente, y adición de semilla global `CONFIG["semilla"]` (`fijar_semilla()`). | Implementado |
+| **CA-10** | 2026-11-26 — Simplificación Mód. 1–3 | Sección 0, Módulo 1 y Módulo 3 | Eliminación de configuraciones especiales de `GTSinger` y ramas *a cappella*: todos los audios (dataset o personalizados) siguen el mismo flujo uniforme de separación (`cantante` + `instrumental`), acondicionamiento dual y Mezcla Maestra, unificando además la nomenclatura a `hablante`, `cantante`, `hablanteCantando` y `cancionHablanteCantando`. | Implementado |
+| **CA-11** | 2026-11-26 — Simplificación WAV | Sección 0 y Módulo 1 | Restricción estricta de entradas a formato `.wav` (`validar_archivo_wav()`), eliminando la etapa de transcodificación con FFmpeg (`asegurar_formato_wav()`, `localizar_ffmpeg()`) y las dependencias `pydub` / `imageio-ffmpeg`. | Implementado |
+| **CA-12** | 2026-11-28 — Separación de `CNN.ipynb` | Módulo 4 (`CNN.ipynb` y `Proyecto.ipynb`) | Desacoplamiento del entrenamiento, validación y prueba de la CNN Siamesa (`OpenSLR` `SLR61/71/72/74/67`) hacia un notebook dedicado (`CNN.ipynb`), dejando en `Proyecto.ipynb` únicamente la carga de `speaker_cnn.pt` y la verificación final de identidad vocal. | Implementado |
 
 ---
 
 ## Detalle Técnico por Cambio
 
 ### CA-01 — Sustitución de GMM por CNN Siamesa propia y cambio de entrada de evaluación
-* **Fecha / Etapa:** 2026-11-25 (Definición inicial de `Project_context.md`)
+* **Fecha / Etapa:** 2026-11-25 (Definición) / 2026-11-28 (Implementación del Módulo 4 en `Proyecto.ipynb`)
 * **Módulo afectado:** Módulo 4 (Evaluación de Identidad)
 * **Arquitectura original (`Arquitectura PV3.svg`):** Extrae MFCCs de la voz original y de la canción resultante para entrenar y evaluar un Modelo de Mezclas Gaussianas (GMM) por log-verosimilitud.
-* **Cambio aplicado:** Se reemplaza el bloque GMM por una **Red Neuronal Convolucional Siamesa 2D (PyTorch)** sobre espectrogramas Log-Mel normalizados (CMVN) de ventanas de 2.5–3.0 s a 16 kHz. La comparación principal se realiza entre **Voz Hablada Original** y **Voz Cantada Convertida** (antes de la Mezcla Maestra), dejando opcional la prueba sobre la canción mezclada.
-* **Justificación técnica:** Evitar que la pista instrumental contamine la verificación de identidad vocal y mejorar la robustez en dominio cruzado (habla vs. canto) mediante *embeddings* $L_2$-normalizados, *SpecAugment* y *pitch shift* durante el entrenamiento.
-* **Impacto en flujo / entradas-salidas:** El Módulo 4 recibe directamente `hablante_16k_vad.wav` (Módulo 1) y `vocals_converted.wav` (Módulo 3), emitiendo similitud coseno, AUC-ROC, Accuracy, EER y umbral óptimo $\tau$.
+* **Cambio aplicado:** Se reemplaza el bloque GMM por `CNNSiamesaVoz` (CNN Siamesa 2D propia en PyTorch con 4 bloques convolucionales `32→64→128→256`, *Statistics Pooling* y proyección $L_2$ de 128 dimensiones, entrenada con `CosineEmbeddingLoss(margin=0.3)` y guardado automático en `modelos/cnn_siamesa/speaker_cnn.pt`) sobre espectrogramas Log-Mel normalizados (CMVN) de ventanas de `2.5 s` a `16 kHz`. El entrenamiento usa únicamente **OpenSLR Español** (`SLR61`, `SLR71`, `SLR72`, `SLR74`, `SLR67`) con partición *speaker-disjoint* (80/10/10) y 80% de pares negativos intra-corpus/mismo género. La comparación principal se realiza entre **Hablante** (`hablante_16k_vad.wav`) y **Hablante cantando** (`hablanteCantando_16k.wav`, pre-mezcla), incluyendo control negativo contra **Cantante** (`cantante_16k.wav`) y comprobación opcional sobre **Canción con hablante cantando** (`cancionHablanteCantando_16k.wav`).
+* **Justificación técnica:** Evitar que la pista instrumental contamine la verificación de identidad vocal y mejorar la robustez en dominio cruzado (habla vs. canto) mediante *embeddings* $L_2$-normalizados, *SpecAugment* y desplazamiento en frecuencia Mel durante el entrenamiento.
+* **Impacto en flujo / entradas-salidas:** El Módulo 4 recibe directamente `hablante_16k_vad.wav` (Módulo 1) y `hablanteCantando_16k.wav` (Módulo 3), emitiendo similitud coseno, AUC-ROC, Accuracy, F1, EER, umbral óptimo $\tau$ y `salidas/modulo4/modulo4_evaluacion.json`.
 
 ---
 
@@ -128,3 +132,56 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
   5. La salida nativa a `44.1 kHz` de `BigVGAN` se remuestrea con filtro polifásico antialiasing a `fs_salida = 48000 Hz` antes de la Mezcla Maestra y se exporta copia mono a `16 kHz` (`vocals_converted_16k.wav`) para el Módulo 4.
 * **Justificación técnica:** En pruebas con voces personalizadas (`audiosPruebas/Voz.wav`), un motor dependiente de *voicebank* (RVC v2) reproducía el timbre del locutor de GTSinger entrenado en lugar del hablante de prueba. Seed-VC realiza conversión **zero-shot** directamente desde cualquier muestra limpia de habla, preservando el contorno melódico `RMVPE + Δs` y eliminando disonancias armónicas frente al instrumental mediante cuantización a octava.
 * **Impacto en flujo / entradas-salidas:** El Módulo 3 recibe ahora `hablante_48k_vad.wav` (Módulo 1), `vocals_source_48k.wav` / `instrumental_48k.wav` (Módulo 1) y $\Delta s$ (Módulo 2). Exporta `referencia_timbre_zero_shot.wav`, `vocals_converted.wav` (`48 kHz`), `vocals_converted_16k.wav` (`16 kHz` pre-mezcla para la CNN Siamesa del Módulo 4), `cancion_resultante.wav` (`48 kHz`), `cancion_resultante_16k.wav` (`16 kHz`) y `salidas/modulo3/modulo3_manifiesto.json`.
+
+---
+
+### CA-09 — Enfoque exclusivo en OpenSLR Español, selección aleatoria reproducible en modo `dataset` y semilla global
+* **Fecha / Etapa:** 2026-11-26 (Reestructuración de configuración y adquisición en `Proyecto.ipynb`)
+* **Módulo afectado:** Sección 0, Módulo 1, Módulo 2, Módulo 3 y `Project_context.md`
+* **Arquitectura / implementación previa:** Incluía descarga de `VCTK_092` (inglés), fijaba manualmente `CONFIG["cantante_objetivo"]` y `CONFIG["cantante_fuente"]`, y no centralizaba una semilla global de reproducibilidad.
+* **Cambio aplicado:**
+  1. Se eliminan por completo las referencias a `VCTK` en `RUTAS`, `CONFIG`, funciones de descarga (`descargar_vctk()`), manifiestos y `Project_context.md`.
+  2. Se amplía `descargar_openslr_espanol()` para soportar de forma unificada los corpus en español con `speaker_id`: `SLR61` (Argentina), `SLR71` (Chile), `SLR72` (Colombia), `SLR73` (Perú), `SLR74` (Puerto Rico, femenino), `SLR75` (Venezuela) y `SLR67` (*TEDx Spanish Corpus* en `.tgz`), configurando por defecto `CONFIG["recursos_openslr_es"] = ["61", "71", "72", "74", "67"]`.
+  3. Se eliminan `cantante_objetivo` y `cantante_fuente` de `CONFIG` y se incorpora `seleccionar_par_aleatorio_gtsinger()`, que en `modo_prueba = "dataset"` elige aleatoriamente (y de forma reproducible según la semilla) un par distinto `(hablante_objetivo, cantante_fuente)` y baraja sus clips desde `INVENTARIO_GTSINGER`, manteniendo `modo_prueba = "personalizado"` para rutas propias.
+  4. Se agrega `CONFIG["semilla"] = 42` y `fijar_semilla()` en la Sección 0, propagando la semilla a Python, NumPy, PyTorch, la selección aleatoria en modo `"dataset"`, la reverberación ligera en la Mezcla Maestra y los manifiestos JSON de los Módulos 1, 2 y 3.
+* **Justificación técnica:** Alinear el entrenamiento futuro de la CNN Siamesa exclusivamente a español multi-acento (`OpenSLR`), evitar sesgo de selección manual al evaluar sobre GTSinger y garantizar reproducibilidad exacta de los experimentos al fijar o variar `CONFIG["semilla"]`.
+* **Impacto en flujo / entradas-salidas:** `modulo1_manifiesto.json` registra `semilla`, `cantante_objetivo_elegido`, `cantante_fuente_elegido` y `recursos_openslr_es` sin `carpeta_vctk`; cambiar `CONFIG["semilla"]` permite explorar diferentes combinaciones aleatorias reproducibles sobre GTSinger.
+
+---
+
+### CA-10 — Flujo uniforme con base instrumental para todos los audios y unificación de nomenclatura
+* **Fecha / Etapa:** 2026-11-26 (Simplificación de lógica en `Proyecto.ipynb`)
+* **Módulo afectado:** Sección 0, Módulo 1 y Módulo 3
+* **Arquitectura / implementación previa:** Mantenía claves exclusivas para `GTSinger` en `CONFIG` (`cantantes_gtsinger`, `gtsinger_completo`, `clips_gtsinger_por_grupo`) y bifurcaciones condicionales (`requiere_separacion`, `ruta_instrumental is None`, `con_instrumental`) para tratar los clips de `GTSinger` como *a cappella* sin separación ni mezcla instrumental.
+* **Cambio aplicado:**
+  1. Se eliminan las claves exclusivas de `GTSinger` en `CONFIG` (delegando los parámetros por defecto a `descargar_gtsinger_espanol()`) y se simplifica `cuantizar_octava_con_instrumental` a `cuantizar_octava`.
+  2. Se remueven todas las ramas condicionales *a cappella* en `resolver_entradas_reales()`, `acondicionar_stems_cancion()`, `graficar_separacion_fuentes()`, `resolver_pitch_shift_efectivo()`, `mezclar_pista_maestra()` y las celdas de ejecución de los Módulos 1 y 3: ahora todos los audios atraviesan exactamente el mismo flujo (`separar_cancion()` → `cantante` + `instrumental` → `mezclar_pista_maestra()`).
+  3. Se unifica toda la nomenclatura de variables, archivos, tablas y gráficas usando `hablante`, `cantante`, `hablanteCantando` y `cancionHablanteCantando`.
+* **Justificación técnica:** Reduce la complejidad del código, elimina rutas duplicadas en separación, gráficas y mezcla, y asegura comportamiento idéntico y reproducible tanto en modo `"dataset"` como en modo `"personalizado"`.
+* **Impacto en flujo / entradas-salidas:** `instrumental_raw` e `instrumental_alta` siempre existen como rutas WAV reales en `modulo1_manifiesto.json` y `modulo3_manifiesto.json`; el Módulo 3 exporta `hablanteCantando.wav`, `hablanteCantando_16k.wav`, `cancionHablanteCantando.wav` y `cancionHablanteCantando_16k.wav`.
+
+---
+
+### CA-11 — Restricción estricta de entradas a formato WAV (sin transcodificación FFmpeg)
+* **Fecha / Etapa:** 2026-11-26 (Simplificación de adquisición en `Proyecto.ipynb`)
+* **Módulo afectado:** Sección 0 y Módulo 1 (Adquisición y Validación)
+* **Arquitectura / implementación previa:** Incorporaba `localizar_ffmpeg()`, `asegurar_formato_wav()`, `pydub` e `imageio-ffmpeg` para aceptar `FLAC`, `MP3`, `MP4`, `M4A` y `OGG` y transcodificarlos a WAV.
+* **Cambio aplicado:**
+  1. Se reemplaza `asegurar_formato_wav()` y `localizar_ffmpeg()` por `validar_archivo_wav()`, que exige extensión `.wav` y cabecera `WAV` válida mediante `soundfile.info()`.
+  2. Se eliminan `pydub` e `imageio-ffmpeg` de `PAQUETES` y el parámetro `ruta_ffmpeg` de `resolver_entradas_reales()`.
+  3. Se conserva únicamente el registro mínimo de `PATH` dentro de `separar_fuentes_bs_roformer()` para satisfacer la verificación interna de inicio de `audio-separator`.
+* **Justificación técnica:** Al trabajar exclusivamente con archivos `.wav` (tanto en GTSinger/OpenSLR como en pruebas propias), se elimina código de conversión externo y dependencias innecesarias, manteniendo lectura nativa directa con `soundfile`.
+* **Impacto en flujo / entradas-salidas:** Cualquier archivo de entrada distinto de `.wav` produce un `ValueError` inmediato antes de iniciar el procesamiento.
+
+---
+
+### CA-12 — Desacoplamiento del entrenamiento, validación y prueba de la CNN Siamesa en `CNN.ipynb`
+* **Fecha / Etapa:** 2026-11-28 (Separación de notebooks `CNN.ipynb` y `Proyecto.ipynb`)
+* **Módulo afectado:** Sección 0, Módulo 1 (OpenSLR) y Módulo 4 (CNN Siamesa)
+* **Arquitectura / implementación previa:** Todo el código de descarga de OpenSLR Español, partición *speaker-disjoint*, entrenamiento, validación y prueba de `CNNSiamesaVoz` convivía dentro de `Proyecto.ipynb`.
+* **Cambio aplicado:**
+  1. Se mueve toda la adquisición de OpenSLR Español (`SLR61`, `SLR71`, `SLR72`, `SLR74`, `SLR67`), el inventario, la partición *speaker-disjoint* (80/10/10), `DatasetParesVoz`, el entrenamiento (`entrenar_cnn_siamesa()`), la evaluación (`evaluar_cnn_siamesa()`) y las gráficas ROC/pérdida/histograma a un notebook independiente y autocontenido: `CNN.ipynb`.
+  2. `CNN.ipynb` persiste el checkpoint `modelos/cnn_siamesa/speaker_cnn.pt` (incluyendo pesos, umbral calibrado $\tau$ y metadatos de extracción Log-Mel) y `salidas/modulo4/metricas_entrenamiento_cnn.json`.
+  3. El Módulo 4 de `Proyecto.ipynb` queda reducido exclusivamente a inferencia: carga `speaker_cnn.pt`, calcula similitud coseno entre `hablante_16k_vad.wav` y `hablanteCantando_16k.wav` (más controles contra `cantante_16k.wav` y `cancionHablanteCantando_16k.wav`), grafica la comparación frente a $\tau$ y exporta `salidas/modulo4/modulo4_evaluacion.json`.
+* **Justificación técnica:** Mantiene `Proyecto.ipynb` ligero y enfocado en el flujo CD-SVC de punta a punta, permitiendo iterar o reentrenar el verificador en `CNN.ipynb` sin recargar el notebook principal ni descargar OpenSLR durante pruebas rápidas de conversión.
+* **Impacto en flujo / entradas-salidas:** `CNN.ipynb` produce `modelos/cnn_siamesa/speaker_cnn.pt`; `Proyecto.ipynb` consume dicho checkpoint en su Módulo 4 para verificar los audios generados por el Módulo 3.

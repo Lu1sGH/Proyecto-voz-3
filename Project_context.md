@@ -6,8 +6,8 @@ Este documento define las especificaciones técnicas, arquitectónicas y operati
 
 Desarrollar un sistema modular de **Conversión de Voz Cantada de Dominio Cruzado (*Cross-Domain Singing Voice Conversion*, CD-SVC)** para la materia de **Reconocimiento de Voz**.
 
-* **Entrada 1:** Una canción de referencia (audio completo en formato `WAV` o `FLAC` con voz e instrumental).
-* **Entrada 2:** Un audio limpio de una persona hablando (*habla objetivo*).
+* **Entrada 1:** Una canción de referencia (audio completo en formato `WAV` con voz e instrumental).
+* **Entrada 2:** Un audio limpio en formato `WAV` de una persona hablando (*hablante*).
 * **Salida:** Una nueva versión de la canción donde la persona del audio hablado canta la melodía, ritmo y letra originales sobre la pista instrumental, acompañada de una **evaluación objetiva de similitud de locutor mediante una Red Neuronal Convolucional (CNN) de creación propia**.
 
 ## 2. Decisiones Arquitectónicas y Restricciones Clave
@@ -92,20 +92,20 @@ Para visualizar el flujo completo de módulos y señales, el agente debe consult
   * Reportar **AUC-ROC**, **Accuracy**, **EER (*Equal Error Rate*)** y umbral óptimo de decisión $\tau$ sobre el conjunto de prueba; luego evaluar pares `(Voz Hablada Original, Voz Cantada Convertida)` y compararlos contra `(Voz Hablada Original, Voz Cantante Fuente)`.
 
 #### Datasets recomendados para entrenar la CNN
-1. **Para preentrenamiento / base principal (rápido en notebook/Colab):**
-   * **VCTK Corpus** (~110 hablantes, audio limpio, ligero y fácil de descargar con `torchaudio`) o **OpenSLR Español** (p. ej. `SLR72` / `SLR73` / `SLR61`, decenas de hablantes en español latinoamericano) o **Common Voice (ES)** filtrado por hablantes con $\ge 15$ clips.
-   * *Recomendación práctica:* **VCTK** + subconjunto de **OpenSLR Español** ofrece suficiente diversidad de locutores para entrenar una Siamese CNN en 15–30 minutos en una GPU T4/L4 de Colab sin requerir cientos de gigabytes como VoxCeleb2.
+1. **Para preentrenamiento / base principal (solo español, ligero en GPU local/Colab):**
+   * **OpenSLR Español** combinando múltiples variantes regionales con `speaker_id` explícito: **`SLR61`** (Argentina), **`SLR71`** (Chile), **`SLR72`** (Colombia), **`SLR74`** (Puerto Rico, femenino) y **`SLR67`** (*TEDx Spanish Corpus*, 142 locutores de habla espontánea), más opcionalmente `SLR73` (Perú) / `SLR75` (Venezuela).
+   * *Recomendación práctica:* Formar la mayoría de los pares negativos dentro del mismo corpus y mismo género (*hard negatives* intra-dataset) junto con normalización **CMVN** para evitar sesgos de micrófono o sala entre corpus.
 2. **Para *fine-tuning* de dominio cruzado (Habla $\leftrightarrow$ Canto) y validación final:**
-   * **GTSinger** (especialmente `ES-Bass-1`, `ES-Soprano-1` y resto de cantantes con habla + canto pareados) y opcionalmente **NHSS**. Incluir pares `(habla del cantante i, canto del cantante i)` en una fase breve de ajuste fino o validación mejora notablemente la robustez de la CNN al comparar habla contra canto.
-   * **Voicebank propio:** Incluir grabaciones limpias de los participantes del proyecto únicamente en la fase de prueba final (o con partición estricta sin fuga de datos).
+   * **GTSinger** (`ES-Bass-1`, `ES-Soprano-1` con habla + canto pareados) para validar la robustez de la CNN al comparar habla contra canto.
+   * **Grabaciones propias:** Incluir grabaciones limpias de prueba únicamente en la fase de evaluación final (sin fuga de datos).
 
 ## 5. Conjuntos de Datos del Proyecto
 
 | Uso en el proyecto | Dataset principal | Notas clave |
 | :--- | :--- | :--- |
-| **Benchmark científico de conversión (CD-SVC)** | **GTSinger** (`ES-Bass-1`, `ES-Soprano-1`) | WAV PCM $48\text{ kHz}$ / 24 bits, estudio limpio, contiene **habla y canto pareados** en español (*ground truth*). |
-| **Entrenamiento de *Voicebanks* RVC** | **GTSinger** + **Grabaciones propias** | 5–15 min de habla limpia por persona para entrenar `.pth` y `.index`. |
-| **Entrenamiento de CNN Verificadora (Módulo 4)** | **VCTK** y/o **OpenSLR (Español)** + pares de **GTSinger** | Múltiples locutores con partición *speaker-disjoint* y aumento de datos para tolerar cambios de $F_0$. |
+| **Benchmark científico de conversión (CD-SVC)** | **GTSinger** (`ES-Bass-1`, `ES-Soprano-1`) | WAV PCM $48\text{ kHz}$ / 24 bits, estudio limpio, contiene **habla y canto pareados** en español (*ground truth*); selección aleatoria controlada por semilla en modo `"dataset"`. |
+| **Pruebas personalizadas** | **Grabaciones propias** (`audiosPruebas/`) | Voz hablada limpia y canción de referencia indicadas por ruta en modo `"personalizado"`. |
+| **Entrenamiento de CNN Verificadora (Módulo 4)** | **OpenSLR Español** (`SLR61`, `SLR71`, `SLR72`, `SLR74`, `SLR67`) + validación con **GTSinger** | Múltiples locutores en español con partición *speaker-disjoint*, muestreo negativo intra-corpus y aumento de datos para tolerar cambios de $F_0$. |
 
 ## 6. Estado del Arte de Referencia (Top 5)
 
