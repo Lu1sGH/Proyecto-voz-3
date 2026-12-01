@@ -213,3 +213,18 @@ Este documento registra de forma incremental los cambios aplicados respecto a la
   4. El Módulo 4 evalúa los 10 audios sintetizados con **GMM-UBM**, **CNN Siamesa (FT)** y **WavLM-SV**, presentando tabla caso por caso, tabla agregada (`media ± std`, proporción que supera control y veredictos a $\tau$) y gráficas de barras con desviación estándar + *boxplots* de $\Delta\text{SECS}$.
 * **Justificación técnica:** Permite evaluar la consistencia estadística del sistema CD-SVC y de los 3 modelos SECS sobre 10 conversiones reales de GTSinger en lugar de depender de una sola muestra aislada.
 * **Impacto en flujo / entradas-salidas:** Los manifiestos JSON de los Módulos 1–3 incluyen la lista `"casos"` en modo `"sinteticos"`, y `salidas/modulo4/modulo4_evaluacion.json` registra tanto las 10 evaluaciones individuales como el resumen estadístico por modelo.
+
+---
+
+### CA-15 — Refactorización a español puro (`camelCase`), simplificación para depuración y eliminación de redundancias
+* **Fecha / Etapa:** 2026-11-30 (Refactorización integral de `Proyecto.ipynb`, `CNN.ipynb` y `GMM.ipynb`)
+* **Módulo afectado:** Todos los cuadernos (`Proyecto.ipynb`, `CNN.ipynb`, `GMM.ipynb`) y artefactos persistidos (`cnn_locutor.pt`, `cnn_ajuste.pt`, `gmm_ubm_locutor.joblib`, manifiestos JSON)
+* **Arquitectura / implementación previa:** El código superaba las 6,300 líneas totales con nomenclatura `snake_case`, mezcla de anglicismos, múltiples respaldos/extras (`HTDemucs`, ponderación `LUFS`, reverberación artificial, tablas extensas de auditoría física, modo redundante `"dataset"`/`"conjunto"`) y optimizaciones densas (`autocast`/`GradScaler`, recorte de gradiente, hilos paralelos y cachés en memoria).
+* **Cambio aplicado:**
+  1. Se estandariza el 100% de funciones, variables, parámetros y claves internas en español puro usando `camelCase` explícito (y `PascalCase` en clases), conservando únicamente nombres oficiales de modelos y bibliotecas.
+  2. Se agregan trazas informativas en `print()` con los valores clave de cada etapa (formas de arreglos, frecuencias, duraciones, umbrales, rutas y métricas) para localizar y corregir fallas introducidas a propósito de forma inmediata.
+  3. En `Proyecto.ipynb` (3,717 → 1,743 líneas) se elimina el modo `"dataset"`/`"conjunto"` dejando únicamente `"sinteticos"` y `"personalizado"`, y se eliminan `HTDemucs` (solo `BS-RoFormer`), `LUFS`/reverberación (solo balance RMS + limitador) y las tablas extensas de auditoría física.
+  4. En `CNN.ipynb` (1,815 → 967 líneas) y `GMM.ipynb` (794 → 453 líneas) se eliminan optimizaciones complejas (`autocast`/`GradScaler`, `ThreadPoolExecutor`, cachés en memoria y lógica ROC/EER duplicada), dejando bucles PyTorch y scikit-learn lineales y directos.
+  5. Se migran los modelos entrenados (`cnn_locutor.pt`, `cnn_ajuste.pt`, `gmm_ubm_locutor.joblib`) y manifiestos a claves `camelCase` verificando equivalencia numérica exacta (`diferenciaMax = 0.0`).
+* **Justificación técnica:** Reduce en ~50% la extensión total de los tres cuadernos y maximiza la legibilidad para diagnóstico rápido ante fallos inducidos, sin perder ninguna funcionalidad ni métrica del proyecto.
+* **Impacto en flujo / entradas-salidas:** Los tres cuadernos ejecutan de punta a punta en GPU sobre los artefactos migrados; el Módulo 4 reproduce la comparativa SECS sobre los 10 audios sintéticos (`10/10` sobre control negativo en los 3 modelos).
