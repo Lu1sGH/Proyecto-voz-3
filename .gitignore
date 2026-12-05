@@ -5,3 +5,4 @@ modelos/seed_vc/
 modelos/separacion/
 modelos/wavlm_sv/
 salidas/
+.venv/

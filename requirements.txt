@@ -1,0 +1,33 @@
+--extra-index-url https://download.pytorch.org/whl/cu118
+
+# PyTorch con soporte CUDA 11.8 (GPU)
+torch==2.7.1+cu118
+torchaudio==2.7.1+cu118
+
+# Procesamiento de audio, senal y separacion vocal (Modulos 1, 2 y 3)
+numpy==2.4.6
+scipy==1.15.3
+soundfile==0.14.0
+librosa==0.11.0
+silero-vad==6.3
+audio-separator==0.48.0
+onnxruntime==1.32.0
+imageio-ffmpeg==0.8.2
+
+# Modelado clasico, redes neuronales, Seed-VC y descarga de modelos
+scikit-learn==1.9.0
+joblib==1.5.1
+transformers==5.24.1
+huggingface_hub==2.4.0
+datasets==5.2.0
+safetensors==0.8.0
+einops==0.8.2
+munch==4.0.0
+PyYAML==6.0.1
+
+# Datos, graficas y soporte para ejecutar notebooks (.ipynb) en .venv
+pandas==2.2.3
+matplotlib==3.10.1
+ipykernel==6.25.2
+ipython==8.16.1
+PyQt6==6.12.1
