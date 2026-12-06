@@ -2,6 +2,8 @@ import os
 import random
 from pathlib import Path
 
+import time
+
 import numpy as np
 import pandas as pd
 import torch
@@ -57,7 +59,7 @@ def crearConfiguracionProyecto(modoPrueba="sinteticos", rutaHablante=None, rutaC
         "modeloSeparacionBsRoformer": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
         "pasosDifusionSeedVc": 30,
         "escalaGuiadoSeedVc": 0.7,
-        "duracionMaximaReferenciaSegundos": 15.0,
+        "duracionMaximaReferenciaSegundos": 30.0,
         "cuantizarOctava": True,
         "archivoPesosCnn": "cnn_ajuste.pt",
         "archivoModeloGmm": "gmm_ubm_locutor.joblib",
@@ -73,6 +75,7 @@ def ejecutarFlujoProyecto(modoPrueba="sinteticos", rutaHablante=None, rutaCancio
     configuracion = crearConfiguracionProyecto(modoPrueba, rutaHablante, rutaCancion, reconvertirSinteticos)
 
     fijarSemillaGlobal(configuracion["semilla"])
+    inicio = time.time()
     print(f"Dispositivo={torch.cuda.get_device_name(0) if dispositivo == 'cuda' else 'CPU'}")
     print(f"ModoPrueba={configuracion['modoPrueba']} | Semilla={configuracion['semilla']} | Reconvertir={configuracion['reconvertirSinteticos']}")
     print(f"DirectorioBase={rutas['base']}")
@@ -91,6 +94,9 @@ def ejecutarFlujoProyecto(modoPrueba="sinteticos", rutaHablante=None, rutaCancio
 
     print("\nResumen Módulo 4 (SECS):")
     print(pd.DataFrame(evaluacion["resumen"]).to_string(index=False))
+
+    print(f"\nTiempo total de ejecución: {time.time() - inicio:.2f} segundos")
+
     return {"modoPrueba": configuracion["modoPrueba"], "configuracion": configuracion, "rutas": rutas, "casos": casos, "evaluacion": evaluacion}
 
 

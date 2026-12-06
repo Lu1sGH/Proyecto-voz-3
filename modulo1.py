@@ -288,6 +288,12 @@ def preprocesarAudioHablante(rutaHablante, carpetaSalida, frecuenciaAnalisis=160
     senalMono = convertirSenalAMono(senalBruta)
     normalizada = normalizarAmplitudPico(senalMono - float(np.mean(senalMono)), picoObjetivoDb=-1.0)
 
+    #Detectar clipping
+    if np.max(np.abs(normalizada)) >= 0.99:
+        print("!"*80)
+        print(f"El audio del hablante {Path(rutaHablante).name} tiene clipping (pico >= 0 dBFS) en {len(normalizada) / freqOrig:.2f}s. Se recomienda grabar con menor ganancia.")
+        print("!"*80)
+
     senal16kPre = remuestrearAudioPolifasico(normalizada, freqOrig, frecuenciaAnalisis)
     senalAltaPre = remuestrearAudioPolifasico(normalizada, freqOrig, frecuenciaSalida)
     intervalos, metodoVad = detectarActividadVocalSilero(senal16kPre, frecuenciaAnalisis)

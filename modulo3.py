@@ -41,7 +41,7 @@ def prepararRepositorioSeedVc(carpetaSeedVc, urlRepositorio="https://github.com/
     return programaInferencia
 
 
-def prepararReferenciaTimbreHablante(rutaHablanteVad, rutaDestino, duracionMaximaSegundos=15.0):
+def prepararReferenciaTimbreHablante(rutaHablanteVad, rutaDestino, duracionMaximaSegundos=30.0):
     """Extrae la ventana continua mas energetica de habla limpia (<= 25 s) como referencia."""
     senalAudio, frecuencia = sf.read(str(rutaHablanteVad), dtype="float32", always_2d=True)
     senalMono = convertirSenalAMono(senalAudio)
