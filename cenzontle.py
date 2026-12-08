@@ -1,10 +1,15 @@
+import os
+import random
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import librosa.display
 import numpy as np
+import pandas as pd
 import soundfile as sf
+import torch
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PyQt6.QtCore import Qt, QThread, QTimer, QUrl, pyqtSignal
@@ -17,9 +22,90 @@ from PyQt6.QtWidgets import (
     QSlider, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from flujoProyecto import ejecutarFlujoProyecto
-from modulo1 import convertirSenalAMono
-from modulo2 import UMBRAL_ZCR_SONORO, extraerCaracteristicasEspectrales
+from Modulos import Modulo1, Modulo2, Modulo3, Modulo4
+
+
+class FlujoProyecto:
+
+    def __init__(self):
+        self.modulo1, self.modulo2, self.modulo3, self.modulo4 = Modulo1(), Modulo2(), Modulo3(), Modulo4()
+
+    def fijarSemillaGlobal(self, semilla):
+        entero = int(semilla)
+        os.environ["PYTHONHASHSEED"] = str(entero)
+        random.seed(entero)
+        np.random.seed(entero)
+        torch.manual_seed(entero)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(entero)
+
+
+    def obtenerRutasProyecto(self, directorioBase=None):
+        base = Path(directorioBase) if directorioBase is not None else Path(__file__).resolve().parent
+        rutas = {
+            "base": base,
+            "gtsinger": base / "datos" / "gtsinger",
+            "modulo1": base / "salidas" / "modulo1",
+            "modulo3": base / "salidas" / "modulo3",
+            "modelosSeparacion": base / "modelos" / "separacion",
+            "seedVc": base / "modelos" / "seed_vc",
+            "cnn": base / "modelos" / "cnn_siamesa",
+            "gmm": base / "modelos" / "gmm_ubm",
+            "wavlm": base / "modelos" / "wavlm_sv",
+        }
+        for carpeta in rutas.values():
+            carpeta.mkdir(parents=True, exist_ok=True)
+        return rutas
+
+
+    def crearConfiguracionProyecto(self, modoPrueba="sinteticos", rutaHablante=None, rutaCancion=None, reconvertirSinteticos=False, directorioBase=None):
+        base = Path(directorioBase) if directorioBase is not None else Path(__file__).resolve().parent
+        return {
+            "semilla": 42,
+            "modoPrueba": modoPrueba,
+            "cantidadAudiosSinteticos": 10,
+            "reconvertirSinteticos": bool(reconvertirSinteticos),
+            "rutaHablantePersonalizado": str(rutaHablante or (base / "audiosPruebas" / "Axel.wav")),
+            "rutaCancionPersonalizada": str(rutaCancion or (base / "audiosPruebas" / "Cancion.wav")),
+            "frecuenciaAnalisis": 16000,
+            "frecuenciaSalida": 48000,
+            "modeloSeparacionBsRoformer": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+            "pasosDifusionSeedVc": 30,
+            "escalaGuiadoSeedVc": 0.7,
+            "duracionMaximaReferenciaSegundos": 25.0,
+            "cuantizarOctava": True,
+            "archivoPesosCnn": "cnn_ajuste.pt",
+            "archivoModeloGmm": "gmm_ubm_locutor.joblib",
+            "modeloWavlm": "microsoft/wavlm-base-plus-sv",
+        }
+
+
+    def ejecutarFlujoProyecto(self, modoPrueba="sinteticos", rutaHablante=None, rutaCancion=None, reconvertirSinteticos=False, funcionProgreso=None):
+        notificar = funcionProgreso if callable(funcionProgreso) else (lambda _msg: None)
+        dispositivo = "cuda" if torch.cuda.is_available() else "cpu"
+        rutas = self.obtenerRutasProyecto()
+        configuracion = self.crearConfiguracionProyecto(modoPrueba, rutaHablante, rutaCancion, reconvertirSinteticos, rutas["base"])
+
+        self.fijarSemillaGlobal(configuracion["semilla"])
+        inicio = time.time()
+        print(f"Dispositivo={torch.cuda.get_device_name(0) if dispositivo == 'cuda' else 'CPU'}")
+        print(f"ModoPrueba={configuracion['modoPrueba']} | Semilla={configuracion['semilla']} | Reconvertir={configuracion['reconvertirSinteticos']}")
+        print(f"DirectorioBase={rutas['base']}")
+
+        notificar("Ejecutando Módulo 1: separación vocal y Silero VAD...")
+        casos = self.modulo1.ejecutar(rutas, configuracion)
+        notificar("Ejecutando Módulo 2: perfilado acústico, ZCR, LPC y F0...")
+        casos = self.modulo2.ejecutar(casos, configuracion)
+        notificar("Ejecutando Módulo 3: conversión vocal (Seed-VC) y mezcla...")
+        casos = self.modulo3.ejecutar(casos, rutas, configuracion)
+        notificar("Ejecutando Módulo 4: evaluación comparativa SECS...")
+        evaluacion = self.modulo4.ejecutar(casos, rutas, configuracion, dispositivo)
+
+        print("\nResumen Módulo 4 (SECS):")
+        print(pd.DataFrame(evaluacion["resumen"]).to_string(index=False))
+        print(f"\nTiempo total de ejecución: {time.time() - inicio:.2f} segundos")
+        return {"modoPrueba": configuracion["modoPrueba"], "configuracion": configuracion, "rutas": rutas, "casos": casos, "evaluacion": evaluacion}
+
 
 FONDO_EJES, FONDO_TARJETA, BORDE_SUTIL = "#0D131F", "#131A27", "#222E44"
 TEXTO_PRIMARIO, TEXTO_SECUNDARIO = "#E6EDF7", "#8B9BB4"
@@ -86,6 +172,7 @@ QTableWidget {{ background-color: {FONDO_EJES}; alternate-background-color: #111
 QHeaderView::section {{ background-color: #141D2E; color: {TEXTO_SECUNDARIO}; border: none; border-bottom: 1px solid #223049; padding: 8px 6px; font-weight: 600; font-size: 11px; }}
 """
 
+flujo = FlujoProyecto()
 
 def formatearTiempo(segundos):
     entero = max(0, int(segundos))
@@ -130,7 +217,7 @@ def crearContenedor(horizontal=False, margenes=(0, 0, 0, 0), espacio=8, nombreOb
 
 def leerOndaGrafica(rutaAudio, maximoPuntos=120000):
     senal, freq = sf.read(str(rutaAudio), dtype="float32", always_2d=True)
-    mono = convertirSenalAMono(senal)
+    mono = Modulo1.convertirSenalAMono(senal)
     paso = max(1, len(mono) // maximoPuntos)
     reducida = mono[::paso]
     return (np.arange(len(reducida)) * paso) / freq, reducida, int(freq), float(len(mono) / freq)
@@ -181,7 +268,7 @@ class HiloFlujo(QThread):
 
     def run(self):
         try:
-            self.terminado.emit(ejecutarFlujoProyecto(self.modoPrueba, self.rutaHablante, self.rutaCancion, funcionProgreso=self.progreso.emit))
+            self.terminado.emit(flujo.ejecutarFlujoProyecto(self.modoPrueba, self.rutaHablante, self.rutaCancion, funcionProgreso=self.progreso.emit))
         except Exception as error:
             self.fallo.emit(str(error))
 
@@ -401,7 +488,7 @@ class VentanaCenzontle(QMainWindow):
         self.selectorCaso.setEnabled(False)
         self.selectorCaso.view().setMinimumWidth(420)
         self.selectorCaso.currentIndexChanged.connect(self.refrescarCasoActivo)
-        self.lblDetalleCaso = crearEtiqueta("Semilla configurable desde flujoProyecto.py.", "rutaArchivo", envolver=True)
+        self.lblDetalleCaso = crearEtiqueta("Semilla configurable desde FlujoProyecto (cenzontle.py).", "rutaArchivo", envolver=True)
         for w in (crearEtiqueta("Caso inspeccionado", "subtitulo"), self.selectorCaso, self.lblDetalleCaso):
             disC.addWidget(w)
 
@@ -726,7 +813,7 @@ class VentanaCenzontle(QMainWindow):
         trazarEspectrograma(ejes[0, 1], caract["logMelDb"], freq, salto, "Log-Mel (40 bandas)", "Mel", mapa="inferno", y_axis="mel", fmin=20, fmax=freq / 2)
         trazarEspectrograma(ejes[1, 0], caract["mfcc"], freq, salto, "MFCC (20 · DCT-II)", "Coef.", mapa="coolwarm")
 
-        zcr, umbralZcr = caract["zcr"], caract.get("umbralZcrSonoro", UMBRAL_ZCR_SONORO)
+        zcr, umbralZcr = caract["zcr"], caract.get("umbralZcrSonoro", Modulo2.UMBRAL_ZCR_SONORO)
         ejes[1, 1].plot(np.arange(len(zcr)) * (salto / freq), zcr, color=ACENTO_CIAN, linewidth=0.85, label="ZCR por trama")
         ejes[1, 1].axhline(umbralZcr, color=ACENTO_CORAL, linestyle="--", linewidth=1.0, label=f"Tope vocal LPC ({umbralZcr:.2f})")
         ejes[1, 1].set_ylim(0.0, max(0.32, float(np.max(zcr)) * 1.28))
@@ -774,7 +861,7 @@ class VentanaCenzontle(QMainWindow):
     def dibujarConversionYMezcla(self, caso):
         m3, caractCant = caso["modulo3"], caso["modulo2"]["caracteristicasCantante"]
         if "caracteristicasConvertida" not in m3:
-            m3["caracteristicasConvertida"] = extraerCaracteristicasEspectrales(m3["rutaHablanteCantando16k"], frecuenciaEsperada=caractCant["frecuencia"])
+            m3["caracteristicasConvertida"] = Modulo2.extraerCaracteristicasEspectrales(m3["rutaHablanteCantando16k"], frecuenciaEsperada=caractCant["frecuencia"])
         caractConv = m3["caracteristicasConvertida"]
 
         self.lienzoConversion.figura.clear()
