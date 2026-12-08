@@ -1,5 +1,3 @@
-"""Modulo 2: perfilado espectral, ZCR, formantes LPC (F1-F4), contorno F0 (pYIN) y desplazamiento tonal."""
-
 import math
 from pathlib import Path
 
@@ -12,7 +10,6 @@ UMBRAL_ZCR_SONORO = 0.20
 
 
 def extraerCaracteristicasEspectrales(rutaAudio, frecuenciaEsperada=16000, alfaPreenfasis=0.97, tamanoFft=512, numeroBandasMel=40, cantidadMfcc=20):
-    """Extrae STFT (Hamming), Log-Mel, MFCC (DCT-II), centroide espectral y ZCR alineado por trama a 16 kHz."""
     senalAudio, frecuencia = sf.read(str(rutaAudio), dtype="float32")
     if int(frecuencia) != int(frecuenciaEsperada) or senalAudio.ndim != 1:
         raise ValueError(f"Se esperaba audio mono a {frecuenciaEsperada} Hz; se recibió {frecuencia} Hz, dim={senalAudio.ndim}.")
@@ -34,7 +31,6 @@ def extraerCaracteristicasEspectrales(rutaAudio, frecuenciaEsperada=16000, alfaP
 
 
 def aplicarMascaraTramas(tramasValidas, criterio):
-    """Interseca tramasValidas con una mascara booleana alineada si conserva al menos una trama."""
     if criterio is None:
         return tramasValidas, 0
     mascara = np.ones(len(tramasValidas), dtype=bool)
@@ -47,7 +43,6 @@ def aplicarMascaraTramas(tramasValidas, criterio):
 
 
 def analizarFormantesLpc(senalPreenfasis, frecuenciaMuestreo, ordenLpc=18, mascaraSonora=None, tasaCrucesCero=None, tamanoFft=1024):
-    """Estima medianas de formantes F1-F4 descartando tramas silenciosas o fricativas (ZCR alto)."""
     longitudVentana, longitudSalto = int(frecuenciaMuestreo * 0.025), int(frecuenciaMuestreo * 0.010)
     tramas = librosa.util.frame(senalPreenfasis, frame_length=longitudVentana, hop_length=longitudSalto).T
     ventanaHamming = np.hamming(longitudVentana).astype(np.float32)
@@ -55,7 +50,6 @@ def analizarFormantesLpc(senalPreenfasis, frecuenciaMuestreo, ordenLpc=18, masca
     rmsPorTrama = np.sqrt(np.mean(tramas ** 2, axis=1))
     tramasValidas = rmsPorTrama >= max(0.2 * float(np.percentile(rmsPorTrama, 90)), 1e-5)
     tramasValidas, _ = aplicarMascaraTramas(tramasValidas, mascaraSonora)
-    #Descarta consonantes fricativas/sordas (ZCR > umbral) para no sesgar los polos LPC vocalicos
     criterioZcr = None if tasaCrucesCero is None else (np.asarray(tasaCrucesCero) <= UMBRAL_ZCR_SONORO)
     tramasValidas, descartadasZcr = aplicarMascaraTramas(tramasValidas, criterioZcr)
 
@@ -95,7 +89,6 @@ def analizarFormantesLpc(senalPreenfasis, frecuenciaMuestreo, ordenLpc=18, masca
 
 
 def estimarFrecuenciaFundamentalPyin(senalAudio, frecuenciaMuestreo, frecuenciaMinima=50.0, frecuenciaMaxima=500.0):
-    """Estima el contorno F0 y la tesitura vocal mediante pYIN."""
     contornoF0, banderaSonora, _ = librosa.pyin(senalAudio, fmin=frecuenciaMinima, fmax=frecuenciaMaxima, sr=frecuenciaMuestreo, frame_length=2048, hop_length=160)
     tiempos = librosa.times_like(contornoF0, sr=frecuenciaMuestreo, hop_length=160)
     valida = np.isfinite(contornoF0) & (contornoF0 > 0.0)
@@ -110,7 +103,6 @@ def estimarFrecuenciaFundamentalPyin(senalAudio, frecuenciaMuestreo, frecuenciaM
 
 
 def calcularDesplazamientoTonal(f0MedianaHablante, f0MedianaCantante, limiteSemitonos=12):
-    """Calcula el desplazamiento tonal en semitonos entre hablante y cantante."""
     deltaCrudo = float(12.0 * math.log2(float(f0MedianaHablante) / float(f0MedianaCantante)))
     deltaAcotado = int(np.clip(int(round(deltaCrudo)), -limiteSemitonos, limiteSemitonos))
     print(f"Desplazamiento tonal: Hablante={f0MedianaHablante:.1f} Hz | Cantante={f0MedianaCantante:.1f} Hz -> Δs={deltaAcotado:+d} st (crudo={deltaCrudo:+.2f})")
@@ -118,7 +110,6 @@ def calcularDesplazamientoTonal(f0MedianaHablante, f0MedianaCantante, limiteSemi
 
 
 def ejecutarModulo2(casos, configuracion):
-    """Perfila acusticamente cada caso en memoria y adjunta sus resultados en modulo2."""
     frecuencia = int(configuracion["frecuenciaAnalisis"])
     for caso in casos:
         m1 = caso["modulo1"]

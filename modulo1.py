@@ -1,5 +1,3 @@
-"""Modulo 1: adquisicion de entradas, separacion vocal (BS-RoFormer) y preprocesamiento + VAD."""
-
 import math
 import os
 import shutil
@@ -21,19 +19,16 @@ _modeloSileroCache = None
 
 
 def convertirSenalAMono(senalAudio):
-    """Convierte una senal 1D o estereo a arreglo monofonico float32."""
     arreglo = np.asarray(senalAudio, dtype=np.float32)
     return np.mean(arreglo, axis=1, dtype=np.float32) if arreglo.ndim == 2 else arreglo
 
 
 def construirFirmaArchivo(rutaArchivo):
-    """Genera una firma ruta|tamano para validar archivos cacheados en disco."""
     ruta = Path(rutaArchivo).resolve()
     return f"{ruta}|{ruta.stat().st_size}"
 
 
 def normalizarAmplitudPico(senalAudio, picoObjetivoDb=-1.0):
-    """Escala la amplitud para que el pico maximo alcance picoObjetivoDb."""
     arreglo = np.asarray(senalAudio, dtype=np.float32)
     picoActual = float(np.max(np.abs(arreglo)))
     if picoActual == 0.0:
@@ -42,7 +37,6 @@ def normalizarAmplitudPico(senalAudio, picoObjetivoDb=-1.0):
 
 
 def remuestrearAudioPolifasico(senalAudio, frecuenciaOrigen, frecuenciaDestino):
-    """Remuestrea una senal 1D o 2D mediante filtrado polifasico."""
     arreglo = np.asarray(senalAudio, dtype=np.float32)
     if int(frecuenciaOrigen) == int(frecuenciaDestino):
         return arreglo.copy()
@@ -52,7 +46,6 @@ def remuestrearAudioPolifasico(senalAudio, frecuenciaOrigen, frecuenciaDestino):
 
 
 def cargarAudioMono16k(rutaAudio, frecuenciaAnalisis=16000):
-    """Lee un archivo de audio en mono a 16 kHz recortando silencios extremos."""
     senalAudio, frecuenciaOriginal = sf.read(str(rutaAudio), dtype="float32", always_2d=True)
     senalMono = remuestrearAudioPolifasico(convertirSenalAMono(senalAudio), frecuenciaOriginal, frecuenciaAnalisis)
     senalRecortada, _ = librosa.effects.trim(senalMono, top_db=25)
@@ -60,7 +53,6 @@ def cargarAudioMono16k(rutaAudio, frecuenciaAnalisis=16000):
 
 
 def descargarGtsingerEspanol(carpetaDestino, listaCantantes=("ES-Bass-1", "ES-Soprano-1"), maximoPorGrupo=15):
-    """Descarga grabaciones en espanol de GTSinger solo si faltan en disco."""
     from huggingface_hub import HfApi, hf_hub_download
 
     carpetaRaiz = Path(carpetaDestino)
@@ -94,7 +86,6 @@ def descargarGtsingerEspanol(carpetaDestino, listaCantantes=("ES-Bass-1", "ES-So
 
 
 def construirInventarioGtsinger(carpetaGtsinger):
-    """Indexa los WAV locales de GTSinger en espanol y guarda inventario_gtsinger.csv."""
     carpetaEspanol = Path(carpetaGtsinger) / CARPETA_ESPANOL
     if not carpetaEspanol.is_dir():
         raise FileNotFoundError(f"No existe la carpeta de GTSinger en español: {carpetaEspanol}")
@@ -113,7 +104,6 @@ def construirInventarioGtsinger(carpetaGtsinger):
 
 
 def seleccionarCasosSinteticos(tablaInventario, carpetaSalida, cantidadAudios=10, semilla=42):
-    """Construye N casos reproducibles cruzando hablante y cantante distintos de GTSinger."""
     personas = sorted(tablaInventario["cantante"].unique().tolist())
     if len(personas) < 2:
         raise ValueError("Se requieren al menos 2 cantantes en GTSinger para cruzar hablante y cantante.")
@@ -144,7 +134,6 @@ def seleccionarCasosSinteticos(tablaInventario, carpetaSalida, cantidadAudios=10
         filaCanto = cantoPorPersona[cantante].iloc[indiceC[cantante] % len(cantoPorPersona[cantante])]
         indiceC[cantante] += 1
 
-        #Concatena dos grabaciones de habla para ofrecer suficiente contexto timbrico
         segmentos, frecuenciaBase = [], None
         for _ in range(2):
             filaHabla = hablaPorPersona[hablante].iloc[indiceH[hablante] % len(hablaPorPersona[hablante])]
@@ -170,7 +159,6 @@ def seleccionarCasosSinteticos(tablaInventario, carpetaSalida, cantidadAudios=10
 
 
 def asegurarFfmpegEnEntorno(carpetaModelos):
-    """Prepara un entorno con ffmpeg en PATH usando el sistema o imageio-ffmpeg."""
     entorno = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     if shutil.which("ffmpeg"):
         return entorno
@@ -187,7 +175,6 @@ def asegurarFfmpegEnEntorno(carpetaModelos):
 
 
 def detectarActividadVocalSilero(senal16k, frecuenciaAnalisis=16000, umbral=0.5):
-    """Detecta intervalos activos de voz en segundos usando Silero VAD con respaldo librosa."""
     global _modeloSileroCache
 
 #    umbral = float(0) #NO BORRAR. Es para pruebas.
@@ -207,7 +194,6 @@ def detectarActividadVocalSilero(senal16k, frecuenciaAnalisis=16000, umbral=0.5)
 
 
 def recortarAudioConIntervalos(senalAudio, frecuenciaMuestreo, intervalosSegundos):
-    """Concatena los fragmentos activos definidos por intervalos (inicio, fin) en segundos."""
     totalMuestras, fragmentos = len(senalAudio), []
     for ini, fin in intervalosSegundos:
         inicio = max(0, int(round(ini * frecuenciaMuestreo)))
@@ -218,7 +204,6 @@ def recortarAudioConIntervalos(senalAudio, frecuenciaMuestreo, intervalosSegundo
 
 
 def separarYAcondicionarCancion(rutaCancion, carpetaSep, carpetaPre, carpetaModelos, nombreModelo, frecuenciaAnalisis=16000, frecuenciaSalida=48000, reutilizar=True):
-    """Separa voz e instrumental con BS-RoFormer (o reutiliza cache) y exporta pistas sincronizadas."""
     carpetaSep, carpetaPre = Path(carpetaSep), Path(carpetaPre)
     carpetaSep.mkdir(parents=True, exist_ok=True)
     carpetaPre.mkdir(parents=True, exist_ok=True)
@@ -286,12 +271,10 @@ def separarYAcondicionarCancion(rutaCancion, carpetaSep, carpetaPre, carpetaMode
 
 
 def preprocesarAudioHablante(rutaHablante, carpetaSalida, frecuenciaAnalisis=16000, frecuenciaSalida=48000):
-    """Normaliza la voz del hablante, aplica Silero VAD y exporta versiones a 16 kHz y 48 kHz."""
     carpetaSalida = Path(carpetaSalida)
     carpetaSalida.mkdir(parents=True, exist_ok=True)
     senalBruta, freqOrig = sf.read(str(rutaHablante), dtype="float32", always_2d=True)
 
-    #Detecta saturacion sobre la toma original antes de normalizar el pico
     if float(np.max(np.abs(senalBruta))) >= 0.99:
         print("!" * 80)
         print(f"El audio del hablante {Path(rutaHablante).name} tiene clipping (pico >= 0 dBFS) en {len(senalBruta) / freqOrig:.2f}s.")
@@ -318,7 +301,6 @@ def preprocesarAudioHablante(rutaHablante, carpetaSalida, frecuenciaAnalisis=160
 
 
 def ejecutarModulo1(rutas, configuracion):
-    """Resuelve entradas, separa pistas con BS-RoFormer y preprocesa todos los casos en memoria."""
     modo = str(configuracion["modoPrueba"]).strip().lower()
     freqAnalisis, freqSalida = int(configuracion["frecuenciaAnalisis"]), int(configuracion["frecuenciaSalida"])
 

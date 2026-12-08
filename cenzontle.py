@@ -1,5 +1,3 @@
-"""Interfaz grafica moderna en modo oscuro para Cenzontle (conversion de voz hablada a canto)."""
-
 import shutil
 import sys
 from pathlib import Path
@@ -90,13 +88,11 @@ QHeaderView::section {{ background-color: #141D2E; color: {TEXTO_SECUNDARIO}; bo
 
 
 def formatearTiempo(segundos):
-    """Convierte segundos a formato mm:ss."""
     entero = max(0, int(segundos))
     return f"{entero // 60:02d}:{entero % 60:02d}"
 
 
 def aplicarSombra(widget, difuminado=24, desplazamientoY=6, opacidad=95):
-    """Agrega sombra suave a una tarjeta para generar sensacion de profundidad."""
     sombra = QGraphicsDropShadowEffect(widget)
     sombra.setBlurRadius(difuminado)
     sombra.setOffset(0, desplazamientoY)
@@ -105,7 +101,6 @@ def aplicarSombra(widget, difuminado=24, desplazamientoY=6, opacidad=95):
 
 
 def crearEtiqueta(texto, nombreObjeto="", envolver=False):
-    """Construye un QLabel estilizado por objectName."""
     etiqueta = QLabel(texto)
     if nombreObjeto:
         etiqueta.setObjectName(nombreObjeto)
@@ -114,7 +109,6 @@ def crearEtiqueta(texto, nombreObjeto="", envolver=False):
 
 
 def crearBoton(texto, accion, nombreObjeto="", verificable=False):
-    """Construye un boton estilizado conectado a una accion."""
     boton = QPushButton(texto)
     if nombreObjeto:
         boton.setObjectName(nombreObjeto)
@@ -125,7 +119,6 @@ def crearBoton(texto, accion, nombreObjeto="", verificable=False):
 
 
 def crearContenedor(horizontal=False, margenes=(0, 0, 0, 0), espacio=8, nombreObjeto="bloqueTransparente"):
-    """Crea un QWidget contenedor con layout configurado y fondo transparente."""
     contenedor = QWidget()
     if nombreObjeto:
         contenedor.setObjectName(nombreObjeto)
@@ -136,7 +129,6 @@ def crearContenedor(horizontal=False, margenes=(0, 0, 0, 0), espacio=8, nombreOb
 
 
 def leerOndaGrafica(rutaAudio, maximoPuntos=120000):
-    """Lee un archivo de audio y reduce muestras para trazar su onda rapidamente."""
     senal, freq = sf.read(str(rutaAudio), dtype="float32", always_2d=True)
     mono = convertirSenalAMono(senal)
     paso = max(1, len(mono) // maximoPuntos)
@@ -145,7 +137,6 @@ def leerOndaGrafica(rutaAudio, maximoPuntos=120000):
 
 
 def aplicarEstiloEje(eje, titulo, etiquetaX="", etiquetaY=""):
-    """Aplica estilo oscuro limpio y de bajo ruido visual a un eje Matplotlib."""
     eje.set_facecolor(FONDO_EJES)
     eje.set_title(titulo, color="#F1F5F9", fontsize=10, fontweight="semibold", pad=9, loc="left")
     eje.set_xlabel(etiquetaX, color=TEXTO_SECUNDARIO, fontsize=8.5)
@@ -159,7 +150,6 @@ def aplicarEstiloEje(eje, titulo, etiquetaX="", etiquetaY=""):
 
 
 def trazarOndaEnEje(eje, rutaAudio, titulo, color, etiquetaX="", etiquetaY="", incluirHz=False):
-    """Traza una forma de onda estilizada sobre un eje Matplotlib."""
     tiempos, onda, freq, duracion = leerOndaGrafica(rutaAudio)
     eje.plot(tiempos, onda, color=color, linewidth=0.65)
     aplicarEstiloEje(eje, f"{titulo} ({freq} Hz)" if incluirHz else titulo, etiquetaX=etiquetaX, etiquetaY=etiquetaY)
@@ -167,13 +157,11 @@ def trazarOndaEnEje(eje, rutaAudio, titulo, color, etiquetaX="", etiquetaY="", i
 
 
 def trazarEspectrograma(eje, matriz, freq, salto, titulo, etiquetaY, etiquetaX="Tiempo (s)", mapa="magma", **extra):
-    """Dibuja un espectrograma o matriz cepstral con estilo oscuro uniforme."""
     librosa.display.specshow(matriz, sr=freq, hop_length=salto, x_axis="time", ax=eje, cmap=mapa, **extra)
     aplicarEstiloEje(eje, titulo, etiquetaX=etiquetaX, etiquetaY=etiquetaY)
 
 
 def estilizarCajas(cajas, coloresRelleno, coloresBorde, opacidad=1.0):
-    """Uniforma estilo oscuro en diagramas de cajas."""
     for parche, fondo, borde in zip(cajas["boxes"], coloresRelleno, coloresBorde):
         parche.set(facecolor=fondo, alpha=opacidad, edgecolor=borde)
     for clave in ("whiskers", "caps", "medians"):
@@ -182,7 +170,6 @@ def estilizarCajas(cajas, coloresRelleno, coloresBorde, opacidad=1.0):
 
 
 class HiloFlujo(QThread):
-    """Ejecuta el flujo completo en segundo plano sin bloquear la interfaz."""
 
     progreso = pyqtSignal(str)
     terminado = pyqtSignal(dict)
@@ -200,7 +187,6 @@ class HiloFlujo(QThread):
 
 
 class LienzoGrafica(FigureCanvasQTAgg):
-    """Lienzo Matplotlib oscuro que cede el scroll vertical al contenedor."""
 
     def __init__(self, ancho=9.2, alto=3.7):
         self.figura = Figure(figsize=(ancho, alto), dpi=100, facecolor=FONDO_TARJETA, layout="constrained")
@@ -222,12 +208,10 @@ class LienzoGrafica(FigureCanvasQTAgg):
         self.draw()
 
     def wheelEvent(self, evento):
-        #Cede el desplazamiento de rueda al QScrollArea principal
         evento.ignore()
 
 
 class TarjetaKpi(QFrame):
-    """Tarjeta compacta de metrica clave con valor destacado y etiqueta de contexto."""
 
     def __init__(self, titulo, detalleInicial):
         super().__init__()
@@ -254,7 +238,6 @@ class TarjetaKpi(QFrame):
 
 
 class FilaAudio(QFrame):
-    """Reproductor real de archivo WAV con barra de progreso y descarga directa."""
 
     def __init__(self, ventana, clave, titulo, detalle, archivoSugerido, destacado=False):
         super().__init__()
@@ -318,7 +301,6 @@ class FilaAudio(QFrame):
 
 
 class VentanaCenzontle(QMainWindow):
-    """Ventana principal de Cenzontle con barra lateral, resumen ejecutivo y vistas segmentadas."""
 
     def __init__(self):
         super().__init__()
@@ -627,7 +609,6 @@ class VentanaCenzontle(QMainWindow):
         self.hiloActivo.start()
 
     def closeEvent(self, evento):
-        #Impide destruir el QThread activo a mitad de una inferencia
         if self.hiloActivo is not None and self.hiloActivo.isRunning():
             QMessageBox.warning(self, "Ejecución en curso", "Espera a que termine el procesamiento actual antes de cerrar Cenzontle.")
             evento.ignore()

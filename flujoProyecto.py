@@ -14,7 +14,6 @@ from modulo4 import ejecutarModulo4
 
 
 def fijarSemillaGlobal(semilla):
-    """Fija la semilla en Python, NumPy y PyTorch para resultados reproducibles."""
     entero = int(semilla)
     os.environ["PYTHONHASHSEED"] = str(entero)
     random.seed(entero)
@@ -25,7 +24,6 @@ def fijarSemillaGlobal(semilla):
 
 
 def obtenerRutasProyecto(directorioBase=None):
-    """Construye y crea las carpetas de trabajo necesarias para los cuatro modulos."""
     base = Path(directorioBase) if directorioBase is not None else Path(__file__).resolve().parent
     rutas = {
         "base": base,
@@ -44,7 +42,6 @@ def obtenerRutasProyecto(directorioBase=None):
 
 
 def crearConfiguracionProyecto(modoPrueba="sinteticos", rutaHablante=None, rutaCancion=None, reconvertirSinteticos=False, directorioBase=None):
-    """Devuelve la configuracion activa del proyecto para modo sinteticos o personalizado."""
     base = Path(directorioBase) if directorioBase is not None else Path(__file__).resolve().parent
     return {
         "semilla": 42,
@@ -58,7 +55,6 @@ def crearConfiguracionProyecto(modoPrueba="sinteticos", rutaHablante=None, rutaC
         "modeloSeparacionBsRoformer": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
         "pasosDifusionSeedVc": 30,
         "escalaGuiadoSeedVc": 0.7,
-        #Seed-VC recorta internamente la referencia a un maximo de 25 s
         "duracionMaximaReferenciaSegundos": 25.0,
         "cuantizarOctava": True,
         "archivoPesosCnn": "cnn_ajuste.pt",
@@ -68,7 +64,6 @@ def crearConfiguracionProyecto(modoPrueba="sinteticos", rutaHablante=None, rutaC
 
 
 def ejecutarFlujoProyecto(modoPrueba="sinteticos", rutaHablante=None, rutaCancion=None, reconvertirSinteticos=False, funcionProgreso=None):
-    """Ejecuta en secuencia directa los Modulos 1, 2, 3 y 4 y devuelve el estado completo en memoria."""
     notificar = funcionProgreso if callable(funcionProgreso) else (lambda _msg: None)
     dispositivo = "cuda" if torch.cuda.is_available() else "cpu"
     rutas = obtenerRutasProyecto()

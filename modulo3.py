@@ -1,5 +1,3 @@
-"""Modulo 3: conversion vocal directa con Seed-VC y mezcla maestra a 48 kHz."""
-
 import os
 import shutil
 import subprocess
@@ -14,7 +12,6 @@ from modulo1 import construirFirmaArchivo, convertirSenalAMono, normalizarAmplit
 
 
 def prepararRepositorioSeedVc(carpetaSeedVc, urlRepositorio="https://github.com/Plachtaa/seed-vc.git"):
-    """Clona Seed-VC si falta y asegura compatibilidad con huggingface_hub >= 2.0 sin dac."""
     carpetaRaiz = Path(carpetaSeedVc).resolve()
     if not (carpetaRaiz / "inference.py").is_file():
         carpetaRaiz.parent.mkdir(parents=True, exist_ok=True)
@@ -41,12 +38,10 @@ def prepararRepositorioSeedVc(carpetaSeedVc, urlRepositorio="https://github.com/
 
 
 def prepararReferenciaTimbreHablante(rutaHablanteVad, rutaDestino, duracionMaximaSegundos=25.0):
-    """Extrae la ventana continua mas energetica de habla limpia (<= 25 s) como referencia."""
     senalAudio, frecuencia = sf.read(str(rutaHablanteVad), dtype="float32", always_2d=True)
     senalMono = convertirSenalAMono(senalAudio)
     senalMono = senalMono - float(np.mean(senalMono))
 
-    #Respeta el tope interno de 25 s de Seed-VC para conservar la ventana de mayor energia
     muestrasMaximas = int(round(min(float(duracionMaximaSegundos), 25.0) * frecuencia))
     indiceInicio = 0
     if len(senalMono) > muestrasMaximas > 0:
@@ -64,13 +59,11 @@ def prepararReferenciaTimbreHablante(rutaHablanteVad, rutaDestino, duracionMaxim
 
 
 def calcularSemitonosEfectivos(deltaModulo2, cuantizarOctava=True):
-    """Cuantiza el desplazamiento tonal a octavas (-12, 0, +12) para respetar la armonia."""
     acotado = int(np.clip(int(round(deltaModulo2)), -12, 12))
     return int(np.clip(int(round(acotado / 12.0)) * 12, -12, 12)) if cuantizarOctava else acotado
 
 
 def convertirVozConSeedVc(carpetaSeedVc, rutaCantante, rutaReferencia, rutaSalida, deltaSemitonos=0, pasosDifusion=30, escalaGuiado=0.7, semilla=42):
-    """Ejecuta Seed-VC en un subproceso aislado y guarda la voz convertida."""
     carpetaRaiz, rutaDestino = Path(carpetaSeedVc).resolve(), Path(rutaSalida).resolve()
     rutaDestino.parent.mkdir(parents=True, exist_ok=True)
     carpetaTmp = rutaDestino.parent / "_seed_vc_tmp"
@@ -100,7 +93,6 @@ def convertirVozConSeedVc(carpetaSeedVc, rutaCantante, rutaReferencia, rutaSalid
 
 
 def medirRmsActivoDb(senalAudio, frecuenciaMuestreo):
-    """Calcula el nivel RMS activo en dBFS ignorando bloques silenciosos."""
     mono = convertirSenalAMono(senalAudio)
     tamBloque = min(len(mono), max(1, int(frecuenciaMuestreo * 0.050)))
     nBloques = max(1, len(mono) // tamBloque)
@@ -114,13 +106,11 @@ def medirRmsActivoDb(senalAudio, frecuenciaMuestreo):
 
 
 def guardarCopiaMono16k(senalAudio, frecuenciaOrigen, rutaDestino, frecuenciaAnalisis=16000):
-    """Exporta una copia monofonica normalizada a 16 kHz para la evaluacion SECS."""
     mono16k = remuestrearAudioPolifasico(convertirSenalAMono(senalAudio), frecuenciaOrigen, frecuenciaAnalisis)
     sf.write(str(rutaDestino), normalizarAmplitudPico(mono16k), int(frecuenciaAnalisis), subtype="PCM_16")
 
 
 def mezclarVozConInstrumental(rutaVoz, rutaInstrumental, rutaCancionFinal, frecuenciaSalida=48000, rutaCantanteRef=None, picoTechoDb=-1.0):
-    """Alinea voz convertida e instrumental con balance RMS activo y limitador de pico."""
     vozBruta, freqV = sf.read(str(rutaVoz), dtype="float32", always_2d=True)
     vozMono = remuestrearAudioPolifasico(convertirSenalAMono(vozBruta), freqV, frecuenciaSalida)
     instBruto, freqI = sf.read(str(rutaInstrumental), dtype="float32", always_2d=True)
@@ -149,7 +139,6 @@ def mezclarVozConInstrumental(rutaVoz, rutaInstrumental, rutaCancionFinal, frecu
 
 
 def ejecutarModulo3(casos, rutas, configuracion):
-    """Ejecuta conversion vocal y mezcla maestra para cada caso adjuntando salidas en modulo3."""
     prepararRepositorioSeedVc(rutas["seedVc"])
     esSintetico = str(configuracion["modoPrueba"]).strip().lower() == "sinteticos"
     reutilizar = esSintetico and not bool(configuracion["reconvertirSinteticos"])

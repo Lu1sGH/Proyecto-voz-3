@@ -1,5 +1,3 @@
-"""Modulo 4: evaluacion comparativa SECS (GMM-UBM vs. CNN Siamesa afinada vs. WavLM-SV)."""
-
 import math
 from pathlib import Path
 
@@ -14,7 +12,6 @@ from modulo1 import cargarAudioMono16k
 
 
 class RedSiamesaVoz(nn.Module):
-    """CNN Siamesa 2D con agrupamiento estadistico y vectores L2-normalizados."""
 
     def __init__(self, dimensionVector=128):
         super().__init__()
@@ -37,7 +34,6 @@ class RedSiamesaVoz(nn.Module):
 
 
 def codificarAudioGmm(rutaAudio, paqueteGmm):
-    """Extrae el supervector L2-normalizado de un audio con el GMM-UBM calibrado."""
     hp, ubm = paqueteGmm["hiperparametros"], paqueteGmm["modeloUbm"]
     freq, nFft = int(hp["frecuenciaAnalisis"]), int(hp["tamanoFft"])
     senal = cargarAudioMono16k(rutaAudio, freq)
@@ -68,7 +64,6 @@ def codificarAudioGmm(rutaAudio, paqueteGmm):
 
 
 def extraerVentanaLogMel(senal, frecuencia, duracion, nMels, desplazamiento):
-    """Extrae una ventana Log-Mel (1, bandas, tramas) con CMVN para la CNN Siamesa."""
     muestras = int(round(duracion * frecuencia))
     if len(senal) < muestras:
         ventana = np.tile(senal, int(math.ceil(muestras / max(len(senal), 1))))[:muestras]
@@ -83,7 +78,6 @@ def extraerVentanaLogMel(senal, frecuencia, duracion, nMels, desplazamiento):
 
 @torch.no_grad()
 def codificarAudioCnn(rutaAudio, modeloCnn, metadatosCnn, dispositivo, cantidadVentanas=5):
-    """Codifica un audio promediando N ventanas Log-Mel en un vector unitario con la CNN Siamesa."""
     freq = int(metadatosCnn.get("frecuenciaAnalisis", 16000))
     dur = float(metadatosCnn.get("duracionVentanaSegundos", 3.0))
     bandas = int(metadatosCnn.get("numeroBandasMel", 64))
@@ -94,7 +88,6 @@ def codificarAudioCnn(rutaAudio, modeloCnn, metadatosCnn, dispositivo, cantidadV
 
 
 def cargarModeloWavlm(nombreModelo, carpetaLocal, dispositivo):
-    """Carga el extractor SECS WavLM-base-plus-sv desde disco local o Hugging Face."""
     from transformers import Wav2Vec2FeatureExtractor, WavLMForXVector
 
     carpeta = Path(carpetaLocal)
@@ -112,7 +105,6 @@ def cargarModeloWavlm(nombreModelo, carpetaLocal, dispositivo):
 
 @torch.no_grad()
 def codificarAudioWavlm(rutaAudio, extractorWavlm, modeloWavlm, dispositivo, frecuencia=16000):
-    """Codifica un audio en un vector unitario usando WavLM-base-plus-sv por lote."""
     senal = cargarAudioMono16k(rutaAudio, frecuencia)
     ventana = int(round(6.0 * frecuencia))
     if len(senal) <= int(round(10.0 * frecuencia)):
@@ -126,12 +118,10 @@ def codificarAudioWavlm(rutaAudio, extractorWavlm, modeloWavlm, dispositivo, fre
 
 
 def formatearConteoCasos(exitos, total):
-    """Formatea un conteo como fraccion k/N en lotes o Si/No en caso unico."""
     return f"{int(exitos)}/{int(total)}" if total > 1 else ("Sí" if int(exitos) == 1 else "No")
 
 
 def ejecutarModulo4(casos, rutas, configuracion, dispositivo):
-    """Evalua GMM-UBM, CNN Siamesa afinada y WavLM-SV sobre todos los casos en memoria."""
     rutaGmm = rutas["gmm"] / configuracion["archivoModeloGmm"]
     paqueteGmm = joblib.load(rutaGmm)
     tauGmm = float(paqueteGmm["umbralTau"])

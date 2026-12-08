@@ -1,0 +1,20 @@
+SLR61 (Español de Argentina):
+https://www.openslr.org/resources/61/es_ar_female.zip (1.2 GB)
+https://www.openslr.org/resources/61/es_ar_male.zip (551 MB)
+
+SLR67 (TEDx Spanish Corpus):
+https://www.openslr.org/resources/67/tedx_spanish_corpus.tgz (2.3 GB)
+
+SLR71 (Español de Chile):
+https://www.openslr.org/resources/71/es_cl_female.zip (585 MB)
+https://www.openslr.org/resources/71/es_cl_male.zip (859 MB)
+
+SLR72 (Español de Colombia):
+https://www.openslr.org/resources/72/es_co_female.zip (801 MB)
+https://www.openslr.org/resources/72/es_co_male.zip (810 MB)
+
+SLR74 (Español de Puerto Rico):
+https://www.openslr.org/resources/74/es_pr_female.zip (214 MB)
+
+GTSinger (Hugging Face):
+https://huggingface.co/datasets/GTSinger/GTSinger (54.2 GB completo. Subconjunto usado para el proyecto: 1.01 GB (77.93 MB español + 935 MB multilingüe) aprox)
