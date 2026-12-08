@@ -10,14 +10,13 @@ import numpy as np
 import soundfile as sf
 import torch
 
-from modulo1 import convertirSenalAMono, normalizarAmplitudPico, remuestrearAudioPolifasico
+from modulo1 import construirFirmaArchivo, convertirSenalAMono, normalizarAmplitudPico, remuestrearAudioPolifasico
 
 
 def prepararRepositorioSeedVc(carpetaSeedVc, urlRepositorio="https://github.com/Plachtaa/seed-vc.git"):
     """Clona Seed-VC si falta y asegura compatibilidad con huggingface_hub >= 2.0 sin dac."""
     carpetaRaiz = Path(carpetaSeedVc).resolve()
-    programaInferencia = carpetaRaiz / "inference.py"
-    if not programaInferencia.is_file():
+    if not (carpetaRaiz / "inference.py").is_file():
         carpetaRaiz.parent.mkdir(parents=True, exist_ok=True)
         print(f"Clonando repositorio Seed-VC en {carpetaRaiz}...")
         subprocess.check_call(["git", "clone", "--depth", "1", urlRepositorio, str(carpetaRaiz)])
@@ -38,15 +37,16 @@ def prepararRepositorioSeedVc(carpetaSeedVc, urlRepositorio="https://github.com/
             rutaBigvgan.write_text(actualizado, encoding="utf-8")
 
     print(f"Repositorio Seed-VC listo en {carpetaRaiz}")
-    return programaInferencia
+    return carpetaRaiz / "inference.py"
 
 
-def prepararReferenciaTimbreHablante(rutaHablanteVad, rutaDestino, duracionMaximaSegundos=30.0):
+def prepararReferenciaTimbreHablante(rutaHablanteVad, rutaDestino, duracionMaximaSegundos=25.0):
     """Extrae la ventana continua mas energetica de habla limpia (<= 25 s) como referencia."""
     senalAudio, frecuencia = sf.read(str(rutaHablanteVad), dtype="float32", always_2d=True)
     senalMono = convertirSenalAMono(senalAudio)
     senalMono = senalMono - float(np.mean(senalMono))
 
+    #Respeta el tope interno de 25 s de Seed-VC para conservar la ventana de mayor energia
     muestrasMaximas = int(round(min(float(duracionMaximaSegundos), 25.0) * frecuencia))
     indiceInicio = 0
     if len(senalMono) > muestrasMaximas > 0:
@@ -71,8 +71,7 @@ def calcularSemitonosEfectivos(deltaModulo2, cuantizarOctava=True):
 
 def convertirVozConSeedVc(carpetaSeedVc, rutaCantante, rutaReferencia, rutaSalida, deltaSemitonos=0, pasosDifusion=30, escalaGuiado=0.7, semilla=42):
     """Ejecuta Seed-VC en un subproceso aislado y guarda la voz convertida."""
-    carpetaRaiz = Path(carpetaSeedVc).resolve()
-    rutaDestino = Path(rutaSalida).resolve()
+    carpetaRaiz, rutaDestino = Path(carpetaSeedVc).resolve(), Path(rutaSalida).resolve()
     rutaDestino.parent.mkdir(parents=True, exist_ok=True)
     carpetaTmp = rutaDestino.parent / "_seed_vc_tmp"
     shutil.rmtree(carpetaTmp, ignore_errors=True)
@@ -80,16 +79,11 @@ def convertirVozConSeedVc(carpetaSeedVc, rutaCantante, rutaReferencia, rutaSalid
 
     comando = [
         sys.executable, "inference.py",
-        "--source", str(Path(rutaCantante).resolve()),
-        "--target", str(Path(rutaReferencia).resolve()),
-        "--output", str(carpetaTmp.resolve()),
-        "--diffusion-steps", str(int(pasosDifusion)),
-        "--length-adjust", "1.0",
-        "--inference-cfg-rate", f"{float(escalaGuiado):.2f}",
-        "--f0-condition", "True",
-        "--auto-f0-adjust", "False",
-        "--semi-tone-shift", str(int(deltaSemitonos)),
-        "--fp16", "True" if torch.cuda.is_available() else "False",
+        "--source", str(Path(rutaCantante).resolve()), "--target", str(Path(rutaReferencia).resolve()),
+        "--output", str(carpetaTmp.resolve()), "--diffusion-steps", str(int(pasosDifusion)),
+        "--length-adjust", "1.0", "--inference-cfg-rate", f"{float(escalaGuiado):.2f}",
+        "--f0-condition", "True", "--auto-f0-adjust", "False",
+        "--semi-tone-shift", str(int(deltaSemitonos)), "--fp16", "True" if torch.cuda.is_available() else "False",
     ]
     entorno = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONHASHSEED": str(int(semilla)), "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD": "1"}
     print(f"Seed-VC convirtiendo {Path(rutaCantante).name} | Δs={int(deltaSemitonos):+d} st | Pasos={pasosDifusion}")
@@ -108,10 +102,8 @@ def convertirVozConSeedVc(carpetaSeedVc, rutaCantante, rutaReferencia, rutaSalid
 def medirRmsActivoDb(senalAudio, frecuenciaMuestreo):
     """Calcula el nivel RMS activo en dBFS ignorando bloques silenciosos."""
     mono = convertirSenalAMono(senalAudio)
-    tamBloque = max(1, int(frecuenciaMuestreo * 0.050))
-    nBloques = len(mono) // tamBloque
-    if nBloques == 0:
-        return float(20.0 * np.log10(max(float(np.sqrt(np.mean(mono ** 2))), 1e-6)))
+    tamBloque = min(len(mono), max(1, int(frecuenciaMuestreo * 0.050)))
+    nBloques = max(1, len(mono) // tamBloque)
     potencias = np.mean(np.square(mono[: nBloques * tamBloque].reshape(nBloques, tamBloque), dtype=np.float64), axis=1)
     pico = float(np.max(potencias))
     if pico <= 1e-12:
@@ -121,13 +113,19 @@ def medirRmsActivoDb(senalAudio, frecuenciaMuestreo):
     return float(20.0 * np.log10(max(rms, 1e-6)))
 
 
+def guardarCopiaMono16k(senalAudio, frecuenciaOrigen, rutaDestino, frecuenciaAnalisis=16000):
+    """Exporta una copia monofonica normalizada a 16 kHz para la evaluacion SECS."""
+    mono16k = remuestrearAudioPolifasico(convertirSenalAMono(senalAudio), frecuenciaOrigen, frecuenciaAnalisis)
+    sf.write(str(rutaDestino), normalizarAmplitudPico(mono16k), int(frecuenciaAnalisis), subtype="PCM_16")
+
+
 def mezclarVozConInstrumental(rutaVoz, rutaInstrumental, rutaCancionFinal, frecuenciaSalida=48000, rutaCantanteRef=None, picoTechoDb=-1.0):
     """Alinea voz convertida e instrumental con balance RMS activo y limitador de pico."""
     vozBruta, freqV = sf.read(str(rutaVoz), dtype="float32", always_2d=True)
     vozMono = remuestrearAudioPolifasico(convertirSenalAMono(vozBruta), freqV, frecuenciaSalida)
     instBruto, freqI = sf.read(str(rutaInstrumental), dtype="float32", always_2d=True)
     instrumental = remuestrearAudioPolifasico(instBruto, freqI, frecuenciaSalida)
-    muestras, canales = instrumental.shape
+    muestras = instrumental.shape[0]
     vozAlineada = np.pad(vozMono, (0, muestras - len(vozMono))) if len(vozMono) < muestras else vozMono[:muestras]
 
     rmsVoz = medirRmsActivoDb(vozAlineada, frecuenciaSalida)
@@ -138,7 +136,7 @@ def mezclarVozConInstrumental(rutaVoz, rutaInstrumental, rutaCancionFinal, frecu
         rmsObjetivo = medirRmsActivoDb(instrumental, frecuenciaSalida) + 1.5
 
     gananciaDb = float(np.clip(rmsObjetivo - rmsVoz, -18.0, 18.0))
-    mezcla = (instrumental + np.repeat((vozAlineada * float(10.0 ** (gananciaDb / 20.0)))[:, None], canales, axis=1)).astype(np.float32)
+    mezcla = (instrumental + (vozAlineada * float(10.0 ** (gananciaDb / 20.0)))[:, None]).astype(np.float32)
     picoMax, techo = float(np.max(np.abs(mezcla))), float(10.0 ** (picoTechoDb / 20.0))
     cancionFinal = (mezcla * (techo / picoMax)).astype(np.float32) if picoMax > techo else mezcla
 
@@ -147,7 +145,7 @@ def mezclarVozConInstrumental(rutaVoz, rutaInstrumental, rutaCancionFinal, frecu
     sf.write(str(rutaCancionFinal), cancionFinal, frecuenciaSalida, subtype="PCM_24")
     picoFinalDb = float(20.0 * np.log10(max(float(np.max(np.abs(cancionFinal))), 1e-6)))
     print(f"Mezcla: {rutaCancionFinal.name} | GananciaVoz={gananciaDb:+.2f} dB | PicoFinal={picoFinalDb:.2f} dBFS | Duración={cancionFinal.shape[0] / frecuenciaSalida:.2f}s")
-    return rutaCancionFinal
+    return cancionFinal
 
 
 def ejecutarModulo3(casos, rutas, configuracion):
@@ -167,38 +165,22 @@ def ejecutarModulo3(casos, rutas, configuracion):
         rutaConv, rutaConv16k = carpeta / "hablanteCantando.wav", carpeta / "hablanteCantando_16k.wav"
         rutaFinal, rutaFinal16k = carpeta / "cancionHablanteCantando.wav", carpeta / "cancionHablanteCantando_16k.wav"
         rutaFirmaConv = carpeta / "origen_conversion.txt"
-        firmaConv = f"{Path(caso['rutaCancionWav']).resolve()}|{caso['hablanteElegido']}|{Path(caso['rutaHablanteWav']).stat().st_size}|{deltaAplicado}"
-        firmaConvCoincide = (
-            rutaFirmaConv.read_text(encoding="utf-8").strip() == firmaConv
-            if rutaFirmaConv.is_file()
-            else m1["motorSeparacion"] == "archivo_en_disco"
-        )
+        firmaConv = f"{construirFirmaArchivo(caso['rutaCancionWav'])}|{caso['hablanteElegido']}|{Path(rutaRef).stat().st_size}|{deltaAplicado}"
 
-        if reutilizar and firmaConvCoincide and all(r.is_file() for r in (rutaConv, rutaConv16k, rutaFinal, rutaFinal16k)):
-            if not rutaFirmaConv.is_file():
-                rutaFirmaConv.write_text(firmaConv, encoding="utf-8")
+        if reutilizar and rutaFirmaConv.is_file() and rutaFirmaConv.read_text(encoding="utf-8").strip() == firmaConv and all(r.is_file() for r in (rutaConv, rutaConv16k, rutaFinal, rutaFinal16k)):
             print(f"Módulo 3: reutilizando conversión existente en {carpeta.name}")
         else:
             convertirVozConSeedVc(rutas["seedVc"], m1["rutaCantanteAlta"], rutaRef, rutaConv, deltaAplicado, configuracion["pasosDifusionSeedVc"], configuracion["escalaGuiadoSeedVc"], configuracion["semilla"])
             voz, freqConv = sf.read(str(rutaConv), dtype="float32", always_2d=True)
-            vozMono = convertirSenalAMono(voz)
+            vozMono = remuestrearAudioPolifasico(convertirSenalAMono(voz), freqConv, freqSalida)
             if int(freqConv) != freqSalida:
-                vozMono = remuestrearAudioPolifasico(vozMono, freqConv, freqSalida)
                 sf.write(str(rutaConv), vozMono, freqSalida, subtype="PCM_24")
-            sf.write(str(rutaConv16k), normalizarAmplitudPico(remuestrearAudioPolifasico(vozMono, freqSalida, freqAnalisis)), freqAnalisis, subtype="PCM_16")
-            mezclarVozConInstrumental(rutaConv, m1["rutaInstrumentalAlta"], rutaFinal, freqSalida, m1["rutaCantanteAlta"])
-            mezcla, freqM = sf.read(str(rutaFinal), dtype="float32", always_2d=True)
-            sf.write(str(rutaFinal16k), normalizarAmplitudPico(remuestrearAudioPolifasico(convertirSenalAMono(mezcla), freqM, freqAnalisis)), freqAnalisis, subtype="PCM_16")
+            guardarCopiaMono16k(vozMono, freqSalida, rutaConv16k, freqAnalisis)
+            cancionFinal = mezclarVozConInstrumental(rutaConv, m1["rutaInstrumentalAlta"], rutaFinal, freqSalida, m1["rutaCantanteAlta"])
+            guardarCopiaMono16k(cancionFinal, freqSalida, rutaFinal16k, freqAnalisis)
             rutaFirmaConv.write_text(firmaConv, encoding="utf-8")
 
-        caso["modulo3"] = {
-            "deltaSemitonosAplicado": deltaAplicado,
-            "rutaHablanteReferencia": rutaRef,
-            "rutaHablanteCantando": rutaConv,
-            "rutaHablanteCantando16k": rutaConv16k,
-            "rutaCancionHablanteCantando": rutaFinal,
-            "rutaCancionHablanteCantando16k": rutaFinal16k,
-        }
+        caso["modulo3"] = {"deltaSemitonosAplicado": deltaAplicado, "rutaHablanteCantando": rutaConv, "rutaHablanteCantando16k": rutaConv16k, "rutaCancionHablanteCantando": rutaFinal, "rutaCancionHablanteCantando16k": rutaFinal16k}
         print(f"Módulo 3 [{idx:02d}/{len(casos)}] {caso['idCaso']} listo (Δs={deltaAplicado:+d} st)")
 
     return casos

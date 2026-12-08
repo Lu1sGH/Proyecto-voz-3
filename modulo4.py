@@ -6,16 +6,11 @@ from pathlib import Path
 import joblib
 import librosa
 import numpy as np
-import pandas as pd
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from modulo1 import cargarAudioMono16k
-
-ETIQUETA_CONVERTIDO = "Hablante vs. Hablante cantando (previo a mezcla)"
-ETIQUETA_CONTROL = "Hablante vs. Cantante original (control negativo)"
-ETIQUETA_MEZCLA = "Hablante vs. Canción con hablante cantando"
 
 
 class RedSiamesaVoz(nn.Module):
@@ -23,9 +18,7 @@ class RedSiamesaVoz(nn.Module):
 
     def __init__(self, dimensionVector=128):
         super().__init__()
-        self.extractorConvolucional = nn.Sequential(
-            self.crearBloque(1, 32), self.crearBloque(32, 64), self.crearBloque(64, 128), self.crearBloque(128, 256)
-        )
+        self.extractorConvolucional = nn.Sequential(self.crearBloque(1, 32), self.crearBloque(32, 64), self.crearBloque(64, 128), self.crearBloque(128, 256))
         self.capaProyeccion = nn.Sequential(nn.Dropout(0.2), nn.Linear(256 * 2, dimensionVector))
 
     @staticmethod
@@ -39,12 +32,11 @@ class RedSiamesaVoz(nn.Module):
 
     def codificar(self, espectrograma):
         activaciones = self.extractorConvolucional(espectrograma)
-        media = activaciones.mean(dim=(2, 3))
-        desviacion = activaciones.std(dim=(2, 3), unbiased=False)
-        return F.normalize(self.capaProyeccion(torch.cat([media, desviacion], dim=1)), p=2, dim=1)
+        estadisticos = torch.cat([activaciones.mean(dim=(2, 3)), activaciones.std(dim=(2, 3), unbiased=False)], dim=1)
+        return F.normalize(self.capaProyeccion(estadisticos), p=2, dim=1)
 
 
-def calcularSupervectorGmm(rutaAudio, paqueteGmm):
+def codificarAudioGmm(rutaAudio, paqueteGmm):
     """Extrae el supervector L2-normalizado de un audio con el GMM-UBM calibrado."""
     hp, ubm = paqueteGmm["hiperparametros"], paqueteGmm["modeloUbm"]
     freq, nFft = int(hp["frecuenciaAnalisis"]), int(hp["tamanoFft"])
@@ -66,24 +58,17 @@ def calcularSupervectorGmm(rutaAudio, paqueteGmm):
     if hp.get("aplicarCmvn", True):
         tramas = (tramas - tramas.mean(axis=0, keepdims=True)) / (tramas.std(axis=0, keepdims=True) + 1e-6)
 
-    post = ubm.predict_proba(tramas)
-    conteo = post.sum(axis=0)
-    peso = conteo / (conteo + float(hp["factorRelevancia"]))
-    medias = peso[:, None] * ((post.T @ tramas) / (conteo[:, None] + 1e-8)) + (1.0 - peso[:, None]) * ubm.means_
-    supervector = (np.sqrt(ubm.weights_[:, None]) * ((medias - ubm.means_) / np.sqrt(ubm.covariances_ + 1e-8))).reshape(-1).astype(np.float32)
+    posteriores = ubm.predict_proba(tramas)
+    conteo = posteriores.sum(axis=0)
+    pesoAdaptacion = (conteo / (conteo + float(hp["factorRelevancia"])))[:, None]
+    mediasEmpiricas = (posteriores.T @ tramas) / (conteo[:, None] + 1e-8)
+    mediasAdaptadas = pesoAdaptacion * mediasEmpiricas + (1.0 - pesoAdaptacion) * ubm.means_
+    supervector = (np.sqrt(ubm.weights_[:, None]) * ((mediasAdaptadas - ubm.means_) / np.sqrt(ubm.covariances_ + 1e-8))).reshape(-1).astype(np.float32)
     return supervector / (float(np.linalg.norm(supervector)) + 1e-8)
 
 
-def evaluarSimilitudSecsGmm(paqueteGmm, rutaA, rutaB):
-    """Calcula SECS y veredicto binario entre dos audios usando GMM-UBM."""
-    similitud = float(np.dot(calcularSupervectorGmm(rutaA, paqueteGmm), calcularSupervectorGmm(rutaB, paqueteGmm)))
-    tau = float(paqueteGmm["umbralTau"])
-    return {"secs": round(similitud, 4), "umbralTau": round(tau, 4), "veredicto": "Mismo locutor" if similitud >= tau else "Distinto locutor"}
-
-
-def extraerVentanaLogMel(rutaAudio, frecuencia=16000, duracion=3.0, nMels=64, desplazamiento=0.5):
+def extraerVentanaLogMel(senal, frecuencia, duracion, nMels, desplazamiento):
     """Extrae una ventana Log-Mel (1, bandas, tramas) con CMVN para la CNN Siamesa."""
-    senal = cargarAudioMono16k(rutaAudio, frecuencia)
     muestras = int(round(duracion * frecuencia))
     if len(senal) < muestras:
         ventana = np.tile(senal, int(math.ceil(muestras / max(len(senal), 1))))[:muestras]
@@ -97,20 +82,15 @@ def extraerVentanaLogMel(rutaAudio, frecuencia=16000, duracion=3.0, nMels=64, de
 
 
 @torch.no_grad()
-def evaluarSimilitudSecsCnn(modeloCnn, rutaA, rutaB, umbralTau, metadatosCnn, dispositivo, cantidadVentanas=5):
-    """Calcula SECS y veredicto entre dos audios promediando ventanas en la CNN Siamesa."""
-    modeloCnn.eval()
-    desplazamientos = np.linspace(0.0, 1.0, max(1, int(cantidadVentanas)))
+def codificarAudioCnn(rutaAudio, modeloCnn, metadatosCnn, dispositivo, cantidadVentanas=5):
+    """Codifica un audio promediando N ventanas Log-Mel en un vector unitario con la CNN Siamesa."""
     freq = int(metadatosCnn.get("frecuenciaAnalisis", 16000))
     dur = float(metadatosCnn.get("duracionVentanaSegundos", 3.0))
     bandas = int(metadatosCnn.get("numeroBandasMel", 64))
-
-    def codificarAudio(ruta):
-        lote = torch.stack([extraerVentanaLogMel(ruta, freq, dur, bandas, d) for d in desplazamientos]).to(dispositivo)
-        return F.normalize(modeloCnn.codificar(lote).mean(dim=0, keepdim=True), p=2, dim=1)
-
-    similitud = float(F.cosine_similarity(codificarAudio(rutaA), codificarAudio(rutaB)).item())
-    return {"secs": round(similitud, 4), "umbralTau": round(float(umbralTau), 4), "veredicto": "Mismo locutor" if similitud >= float(umbralTau) else "Distinto locutor"}
+    senal = cargarAudioMono16k(rutaAudio, freq)
+    lote = torch.stack([extraerVentanaLogMel(senal, freq, dur, bandas, d) for d in np.linspace(0.0, 1.0, max(1, int(cantidadVentanas)))]).to(dispositivo)
+    vector = F.normalize(modeloCnn.codificar(lote).mean(dim=0, keepdim=True), p=2, dim=1)
+    return vector.squeeze(0).cpu().numpy()
 
 
 def cargarModeloWavlm(nombreModelo, carpetaLocal, dispositivo):
@@ -131,30 +111,31 @@ def cargarModeloWavlm(nombreModelo, carpetaLocal, dispositivo):
 
 
 @torch.no_grad()
-def evaluarSimilitudSecsWavlm(extractorWavlm, modeloWavlm, rutaA, rutaB, dispositivo, frecuencia=16000):
-    """Calcula SECS entre dos audios usando WavLM-base-plus-sv."""
-    def codificarWavlm(ruta):
-        senal = cargarAudioMono16k(ruta, frecuencia)
-        ventana = int(round(6.0 * frecuencia))
-        segmentos = [senal] if len(senal) <= int(round(10.0 * frecuencia)) else [
-            senal[int(round((len(senal) - ventana) * d)) : int(round((len(senal) - ventana) * d)) + ventana]
-            for d in np.linspace(0.0, 1.0, 5)
-        ]
-        vectores = [
-            F.normalize(modeloWavlm(**extractorWavlm(seg, sampling_rate=frecuencia, return_tensors="pt", padding=True).to(dispositivo)).embeddings, p=2, dim=-1)
-            for seg in segmentos
-        ]
-        return F.normalize(torch.cat(vectores, dim=0).mean(dim=0, keepdim=True), p=2, dim=-1)
+def codificarAudioWavlm(rutaAudio, extractorWavlm, modeloWavlm, dispositivo, frecuencia=16000):
+    """Codifica un audio en un vector unitario usando WavLM-base-plus-sv por lote."""
+    senal = cargarAudioMono16k(rutaAudio, frecuencia)
+    ventana = int(round(6.0 * frecuencia))
+    if len(senal) <= int(round(10.0 * frecuencia)):
+        segmentos = [senal]
+    else:
+        inicios = [int(round((len(senal) - ventana) * d)) for d in np.linspace(0.0, 1.0, 5)]
+        segmentos = [senal[ini : ini + ventana] for ini in inicios]
+    entradas = extractorWavlm(segmentos, sampling_rate=frecuencia, return_tensors="pt", padding=True).to(dispositivo)
+    vectores = F.normalize(modeloWavlm(**entradas).embeddings, p=2, dim=-1)
+    return F.normalize(vectores.mean(dim=0, keepdim=True), p=2, dim=-1).squeeze(0).cpu().numpy()
 
-    similitud = float(F.cosine_similarity(codificarWavlm(rutaA), codificarWavlm(rutaB), dim=-1).item())
-    return {"secs": round(similitud, 4), "umbralTau": None, "veredicto": "Referencia SECS"}
+
+def formatearConteoCasos(exitos, total):
+    """Formatea un conteo como fraccion k/N en lotes o Si/No en caso unico."""
+    return f"{int(exitos)}/{int(total)}" if total > 1 else ("Sí" if int(exitos) == 1 else "No")
 
 
 def ejecutarModulo4(casos, rutas, configuracion, dispositivo):
     """Evalua GMM-UBM, CNN Siamesa afinada y WavLM-SV sobre todos los casos en memoria."""
     rutaGmm = rutas["gmm"] / configuracion["archivoModeloGmm"]
     paqueteGmm = joblib.load(rutaGmm)
-    print(f"GMM-UBM cargado: {rutaGmm.name} | τ={paqueteGmm['umbralTau']:.4f} | K={paqueteGmm['hiperparametros']['cantidadComponentes']}")
+    tauGmm = float(paqueteGmm["umbralTau"])
+    print(f"GMM-UBM cargado: {rutaGmm.name} | τ={tauGmm:.4f} | K={paqueteGmm['hiperparametros']['cantidadComponentes']}")
 
     rutaCnn = rutas["cnn"] / configuracion["archivoPesosCnn"]
     paqueteCnn = torch.load(rutaCnn, map_location=dispositivo, weights_only=False)
@@ -165,49 +146,38 @@ def ejecutarModulo4(casos, rutas, configuracion, dispositivo):
     print(f"CNN Siamesa cargada: {rutaCnn.name} | τ={tauCnn:.4f}")
 
     extractorWavlm, modeloWavlm = cargarModeloWavlm(configuracion["modeloWavlm"], rutas["wavlm"], dispositivo)
-    evaluadores = {
-        "GMM-UBM (propio)": lambda a, b: evaluarSimilitudSecsGmm(paqueteGmm, a, b),
-        "CNN Siamesa (Afinada)": lambda a, b: evaluarSimilitudSecsCnn(modeloCnn, a, b, tauCnn, metaCnn, dispositivo),
-        "WavLM-SV (Seed-VC)": lambda a, b: evaluarSimilitudSecsWavlm(extractorWavlm, modeloWavlm, a, b, dispositivo),
+    codificadores = {
+        "GMM-UBM (propio)": (lambda r: codificarAudioGmm(r, paqueteGmm), tauGmm),
+        "CNN Siamesa (Afinada)": (lambda r: codificarAudioCnn(r, modeloCnn, metaCnn, dispositivo), tauCnn),
+        "WavLM-SV (Seed-VC)": (lambda r: codificarAudioWavlm(r, extractorWavlm, modeloWavlm, dispositivo), None),
     }
 
     print(f"Módulo 4 evaluando en modo={configuracion['modoPrueba']}")
-    registros = []
+    puntajes = {nombre: {"conv": [], "ctrl": [], "mezcla": []} for nombre in codificadores}
     for caso in casos:
         m1, m3 = caso["modulo1"], caso["modulo3"]
-        pares = [
-            (ETIQUETA_CONVERTIDO, m1["rutaHablante16kVad"], m3["rutaHablanteCantando16k"]),
-            (ETIQUETA_CONTROL, m1["rutaHablante16kVad"], m1["rutaCantante16k"]),
-            (ETIQUETA_MEZCLA, m1["rutaHablante16kVad"], m3["rutaCancionHablanteCantando16k"]),
-        ]
-        for nombreModelo, funcion in evaluadores.items():
-            for nombrePar, rutaA, rutaB in pares:
-                registros.append({"Caso": caso["idCaso"], "Modelo": nombreModelo, "Comparación": nombrePar, **funcion(rutaA, rutaB)})
+        for nombre, (codificar, _) in codificadores.items():
+            vecHab = codificar(m1["rutaHablante16kVad"])
+            puntajes[nombre]["conv"].append(round(float(np.dot(vecHab, codificar(m3["rutaHablanteCantando16k"]))), 4))
+            puntajes[nombre]["ctrl"].append(round(float(np.dot(vecHab, codificar(m1["rutaCantante16k"]))), 4))
+            puntajes[nombre]["mezcla"].append(round(float(np.dot(vecHab, codificar(m3["rutaCancionHablanteCantando16k"]))), 4))
         print(f"Módulo 4: {caso['idCaso']} evaluado OK")
 
-    tabla = pd.DataFrame(registros)
     resumen, gananciasPorModelo = [], {}
-    for nombreModelo in evaluadores:
-        sub = tabla[tabla["Modelo"] == nombreModelo]
-        conv = sub[sub["Comparación"] == ETIQUETA_CONVERTIDO]["secs"].to_numpy(dtype=float)
-        ctrl = sub[sub["Comparación"] == ETIQUETA_CONTROL]["secs"].to_numpy(dtype=float)
-        mezcla = sub[sub["Comparación"] == ETIQUETA_MEZCLA]["secs"].to_numpy(dtype=float)
+    for nombre, (_, umbral) in codificadores.items():
+        conv = np.asarray(puntajes[nombre]["conv"], dtype=float)
+        ctrl = np.asarray(puntajes[nombre]["ctrl"], dtype=float)
+        mezcla = np.asarray(puntajes[nombre]["mezcla"], dtype=float)
         ganancias = conv - ctrl
-        gananciasPorModelo[nombreModelo] = ganancias
-        umbral = sub["umbralTau"].iloc[0]
-        aceptados = int((conv >= float(umbral)).sum()) if pd.notna(umbral) else None
-        esMultiple = len(conv) > 1
+        gananciasPorModelo[nombre] = ganancias
         resumen.append({
-            "Modelo": nombreModelo,
-            "secsConvertido": round(float(conv.mean()), 4),
-            "desvConvertido": round(float(conv.std()), 4),
-            "secsControl": round(float(ctrl.mean()), 4),
-            "desvControl": round(float(ctrl.std()), 4),
+            "Modelo": nombre,
+            "secsConvertido": round(float(conv.mean()), 4), "desvConvertido": round(float(conv.std()), 4),
+            "secsControl": round(float(ctrl.mean()), 4), "desvControl": round(float(ctrl.std()), 4),
             "deltaSecs": round(float(ganancias.mean()), 4),
-            "secsMezcla": round(float(mezcla.mean()), 4),
-            "desvMezcla": round(float(mezcla.std()), 4),
-            "superaControl": f"{int((ganancias > 0).sum())}/{len(ganancias)}" if esMultiple else ("Sí" if ganancias[0] > 0 else "No"),
-            "mismoLocutor": (f"{aceptados}/{len(conv)}" if esMultiple else ("Sí" if aceptados == 1 else "No")) if aceptados is not None else "—",
+            "secsMezcla": round(float(mezcla.mean()), 4), "desvMezcla": round(float(mezcla.std()), 4),
+            "superaControl": formatearConteoCasos((ganancias > 0).sum(), len(ganancias)),
+            "mismoLocutor": formatearConteoCasos((conv >= round(umbral, 4)).sum(), len(conv)) if umbral is not None else "—",
         })
 
-    return {"resumen": resumen, "gananciasPorModelo": gananciasPorModelo, "detalle": registros}
+    return {"resumen": resumen, "gananciasPorModelo": gananciasPorModelo}
