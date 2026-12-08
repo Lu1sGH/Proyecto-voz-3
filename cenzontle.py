@@ -304,7 +304,7 @@ class VentanaCenzontle(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Cenzontle — Conversión de Voz Hablada a Canto")
+        self.setWindowTitle("Cenzontle")
         self.resize(1320, 840)
         self.setMinimumSize(1020, 680)
 
